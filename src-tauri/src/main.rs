@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod actions;
+mod actions_templates;
 mod apple_api;
 mod apple_ids;
 mod certificates;
@@ -9,6 +10,7 @@ mod github_app;
 mod integrations;
 mod model;
 mod publishing;
+mod readiness;
 mod remote_artifact;
 mod sharing;
 mod vault;
@@ -67,10 +69,11 @@ async fn snapshot(app: tauri::AppHandle, state: State<'_, Shared>) -> R<Value> {
         };
         Ok(json!({"def":definition,"present":entry.is_some(),"display":display,"appIdPrefix":entry.and_then(|e|e.app_id_prefix.as_ref()).map(|p|match p { apple_ids::AppIdPrefix::Team => "team", apple_ids::AppIdPrefix::Custom(_) => "custom" }),"truncated":truncated,
             "appleCheck":entry.and_then(|e|e.apple_check.as_ref()),"expires":entry.map(|x|&x.expires),"owner":local.and_then(|e|e.owner), "dependents":d.dependents(&w.scope,&definition.key),"sources":d.sources(&w.scope,&definition.key),"appPasswordLabel":entry.map(|e| &e.app_password_label),"fingerprint":entry.map(|e|&e.matched_fingerprint), "synced":local.map(|x|&x.synced),
-            "binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
+            "actionsMapping":d.actions_mapping(&w.scope,&definition.key),"binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
     }).collect::<R<Vec<_>>>()?;
+    let today = chrono::Local::now().date_naive();
     Ok(
-        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,chrono::Local::now().date_naive()),"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
+        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,today),"readinessOverview":readiness::overview(d,today),"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
     )
 }
 #[tauri::command]
@@ -193,6 +196,10 @@ struct Input {
     expires: String,
     password: String,
     repo: String,
+    actions_name: String,
+    language: String,
+    workflow: String,
+    job: String,
     provider: String,
     app_id: String,
     installation_id: String,
@@ -313,6 +320,26 @@ async fn perform(
     } else {
         None
     };
+    // Validate and choose the output text before asking for the save location.
+    if op == "actions-templates-export" {
+        let format = actions_templates::Format::parse(&input.kind)?;
+        let content = {
+            let mut w = state.lock().map_err(|_| "busy")?;
+            if w.scope != scope {
+                return Err("scope".into());
+            }
+            actions_templates::render(
+                &w.vault.unlocked()?.doc, &scope, &input.repo, &input.environment, format,
+                &input.language,
+            )?
+        };
+        let path = rfd::FileDialog::new()
+            .set_file_name(format.file_name())
+            .save_file()
+            .ok_or("cancel")?;
+        save(&path, content.as_bytes())?;
+        return Ok(Value::Null);
+    }
     let out = match op.as_str() {
         "backup" | "csv-export" | "manifest" | "workflow" | "release-export" => Some(
             rfd::FileDialog::new()
@@ -538,6 +565,16 @@ async fn perform(
                     }
                 }
             }
+            "actions-mapping" => v.change(|d, _| {
+                d.set_actions_mapping(&scope, k, Some(model::ActionsMapping {
+                    name: input.actions_name.trim().to_ascii_uppercase(),
+                    repo: input.repo.trim().into(),
+                    environment: input.environment.trim().into(),
+                    workflow: input.workflow.trim().into(),
+                    job: input.job.trim().into(),
+                }))
+            })?,
+            "actions-mapping-clear" => v.change(|d, _| d.set_actions_mapping(&scope, k, None))?,
             "app-inspect" => v.change(|d, key| {
                 let c = d.github_apps.get(&scope.project).ok_or("app-config")?;
                 c.check_installation(&input.installation_id)?;
@@ -603,9 +640,9 @@ async fn perform(
             "workflow" => {
                 let session = v.unlocked()?;
                 let yaml = if input.targets.is_empty() {
-                    publishing::workflow(&scope)?
+                    publishing::workflow(&session.doc, &scope, &input.repo)?
                 } else {
-                    publishing::project_workflow(&session.doc, &scope, &input.targets)?
+                    publishing::project_workflow(&session.doc, &scope, &input.targets, &input.repo)?
                 };
                 save(out.as_ref().ok_or("file")?, yaml.as_bytes())?;
             }
@@ -794,6 +831,9 @@ async fn workflow_operation(
             {
                 return Err("workflow-stale".into());
             }
+            if current.doc.actions_mappings != doc.actions_mappings {
+                return Err("workflow-stale".into());
+            }
             if writing
                 && current
                     .doc
@@ -849,7 +889,7 @@ async fn workflow_operation(
             preview.pr = Some(workflow_pr::create(&mut client, &preview)?);
             preview
         } else {
-            let yaml = publishing::project_workflow(&doc, &scope, &input.targets)?;
+            let yaml = publishing::project_workflow(&doc, &scope, &input.targets, &repo)?;
             workflow_pr::preview(&mut client, &repo, id, installation, yaml)?
         };
         validate()?;
@@ -858,6 +898,9 @@ async fn workflow_operation(
             return Err("workflow-stale".into());
         }
         w.vault.change(|d, _| {
+            if d.actions_mappings != doc.actions_mappings {
+                return Err("workflow-stale".into());
+            }
             d.workflow_previews
                 .insert(publishing::ReleaseDraft::address(&scope), preview);
             if writing {

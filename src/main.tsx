@@ -147,10 +147,12 @@ function App() {
         invoke("perform", {
           op,
           scope: snap.scope,
-          input: { key: row?.def.key || "", ...data },
+          input: { key: row?.def.key || "", language: lang, ...data },
         }),
       (v) => {
-        if (op === "apple-fetch" || op === "apple-apply") show("apple");
+        if (op === "actions-mapping" || op === "actions-mapping-clear")
+          show("actions-mappings");
+        else if (op === "apple-fetch" || op === "apple-apply") show("apple");
         else if (
           op === "workflow-preview" ||
           op === "workflow-create" ||
@@ -167,7 +169,9 @@ function App() {
         else if (op === "app-refresh" || op === "app-permission")
           show("app-permission");
         else if (op !== "app-settings" && !op.startsWith("actions-")) show("");
-        if (op === "reveal") {
+        if (op === "actions-templates-export") {
+          notice(t("テンプレートを書き出しました。", "Template exported.", "模板已导出。"));
+        } else if (op === "reveal") {
           reveal(String(v));
           clearTimeout(secretTimer.current);
           secretTimer.current = setTimeout(() => reveal(""), 15000);
@@ -304,6 +308,12 @@ function App() {
                 : undefined
             }
             message={note}
+            editMapping={(key) =>
+              run(
+                () => invoke("select", { scope: snap.scope, key }),
+                () => show("actions-mapping"),
+              )
+            }
             close={() => {
               show("");
               notice("");

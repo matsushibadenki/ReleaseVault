@@ -24,12 +24,27 @@ pub struct Project {
     #[serde(default)]
     pub development_directory: String,
 }
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionsMapping {
+    pub name: String,
+    pub repo: String,
+    pub environment: String,
+    pub workflow: String,
+    pub job: String,
+}
+impl ActionsMapping {
+    pub fn matches_destination(&self, repo: &str, env: &str) -> bool {
+        self.repo.eq_ignore_ascii_case(repo) && self.environment.eq_ignore_ascii_case(env)
+    }
+}
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Binding {
     #[serde(default)]
     pub app: Option<crate::github_app::RemoteId>,
     pub repo: String,
     pub environment: String,
+    #[serde(default)]
+    pub name: String,
     pub polled: String,
     pub remote: String,
     pub automatic: bool,
@@ -64,6 +79,8 @@ pub struct Event {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Document {
+    #[serde(default)]
+    pub actions_mappings: BTreeMap<String, ActionsMapping>,
     #[serde(default)]
     pub apple_reports: BTreeMap<String, crate::apple_api::Report>,
     #[serde(default)]
@@ -104,6 +121,7 @@ impl Document {
                 development_directory: String::new(),
             }],
             github_apps: BTreeMap::new(),
+            actions_mappings: BTreeMap::new(),
             action_reports: BTreeMap::new(),
             release_drafts: BTreeMap::new(),
             workflow_previews: BTreeMap::new(),
@@ -136,6 +154,100 @@ impl Document {
     }
     pub fn address(s: &Scope, k: &str) -> String {
         format!("{}/{}/{}", s.project, s.env, k)
+    }
+    pub fn actions_mapping(&self, s: &Scope, k: &str) -> Option<&ActionsMapping> {
+        self.actions_mappings.get(&Self::address(s, k))
+    }
+    pub fn actions_name<'a>(&'a self, s: &Scope, k: &'a str, repo: &str, env: &str) -> R<&'a str> {
+        let name = match self.actions_mapping(s, k) {
+            Some(mapping) if mapping.matches_destination(repo, env) => &mapping.name,
+            Some(_) => return Err("actions-mapping-target".into()),
+            None => k,
+        };
+        if !key_ok(name) {
+            return Err("reserved".into());
+        }
+        if self.actions_name_conflicts(s, k, name, repo, env)? {
+            return Err("actions-mapping-duplicate".into());
+        }
+        Ok(name)
+    }
+    fn actions_name_conflicts(
+        &self, s: &Scope, k: &str, name: &str, repo: &str, env: &str,
+    ) -> R<bool> {
+        let secret = self.def(s, k)?.kind == "secret";
+        let prefix = Self::address(s, "");
+        let project = self.project(s)?;
+        let same_kind = |field: &str| {
+            field != k && catalog().iter().chain(&project.custom).any(|def| {
+                def.key == field && (def.kind == "secret") == secret
+            })
+        };
+        for (other, saved) in self.actions_mappings.range(prefix.clone()..) {
+            let Some(field) = other.strip_prefix(&prefix) else { break };
+            if same_kind(field) && saved.name == name && saved.matches_destination(repo, env) {
+                return Ok(true);
+            }
+        }
+        // Older entries can have a confirmed GitHub binding without an explicit mapping.
+        for (other, entry) in self.entries.range(prefix.clone()..) {
+            let Some(field) = other.strip_prefix(&prefix) else { break };
+            let Some(binding) = &entry.binding else { continue };
+            let bound_name = if binding.name.is_empty() { field } else { &binding.name };
+            if bound_name == name
+                && binding.repo.eq_ignore_ascii_case(repo)
+                && binding.environment.eq_ignore_ascii_case(env)
+                && same_kind(field)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    pub fn set_actions_mapping(
+        &mut self,
+        s: &Scope,
+        k: &str,
+        mapping: Option<ActionsMapping>,
+    ) -> R<()> {
+        self.def(s, k)?;
+        if matches!(k, "APPLE_ACCOUNT_PASSWORD" | "GITHUB_SSH_KEY_PATH") {
+            return Err("vault-only".into());
+        }
+        let address = Self::address(s, k);
+        if let Some(mapping) = mapping {
+            crate::integrations::dest(&mapping.repo, &mapping.environment)?;
+            if !key_ok(&mapping.name) {
+                return Err("actions-mapping-name".into());
+            }
+            if [&mapping.workflow, &mapping.job]
+                .iter()
+                .any(|value| value.len() > 240 || value.chars().any(char::is_control))
+            {
+                return Err("invalid".into());
+            }
+            if self.actions_name_conflicts(s, k, &mapping.name, &mapping.repo, &mapping.environment)? {
+                return Err("actions-mapping-duplicate".into());
+            }
+            self.actions_mappings.insert(address.clone(), mapping);
+        } else {
+            self.actions_mappings.remove(&address);
+        }
+        // Drop the old observation when its destination or remote name no longer matches.
+        let obsolete = self.entries.get(&address).and_then(|entry| entry.binding.as_ref())
+            .is_some_and(|binding| {
+                let observed_name = if binding.name.is_empty() { k } else { &binding.name };
+                self.actions_name(s, k, &binding.repo, &binding.environment) != Ok(observed_name)
+            });
+        if obsolete {
+            if let Some(entry) = self.entries.get_mut(&address) {
+                entry.binding = None;
+                entry.synced.clear();
+            }
+        }
+        self.workflow_previews.remove(&crate::publishing::ReleaseDraft::address(s));
+        self.event(s, k, "actions-mapping");
+        Ok(())
     }
     pub fn event(&mut self, s: &Scope, k: &str, action: &str) {
         self.audit.push(Event {

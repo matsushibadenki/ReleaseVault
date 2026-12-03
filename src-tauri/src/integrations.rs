@@ -1,5 +1,5 @@
 use crate::{
-    model::{key_ok, Binding, Document, Scope},
+    model::{Binding, Document, Scope},
     vault::{self, Key, R},
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -153,9 +153,7 @@ pub(super) fn github_with(
         return Err("app-policy".into());
     }
     let target = dest(repo, env)?;
-    if !key_ok(k) {
-        return Err("reserved".into());
-    }
+    let name = d.actions_name(s, k, repo, env)?;
     let is_secret = d.def(s, k)?.kind == "secret";
     let bytes = value(d, s, k, key)?;
     if bytes.len() > 48 * 1024 {
@@ -165,7 +163,7 @@ pub(super) fn github_with(
     cmd.args([
         if is_secret { "secret" } else { "variable" },
         "set",
-        k,
+        name,
         "--repo",
         &target,
     ]);
@@ -193,6 +191,7 @@ pub(super) fn record_sent(
     env: &str,
     app: Option<crate::github_app::RemoteId>,
 ) -> R<()> {
+    let name = d.actions_name(s, k, repo, env)?.to_owned();
     let target = format!("github.com/{repo}");
     d.entries.get_mut(&Document::address(s, k)).unwrap().synced = format!(
         "{} · {}{}{}",
@@ -205,6 +204,7 @@ pub(super) fn record_sent(
         app,
         repo: repo.into(),
         environment: env.into(),
+        name,
         ..Default::default()
     });
     d.event(s, k, "github");
@@ -317,11 +317,9 @@ pub fn fetch_remote(d: &mut Document, s: &Scope, k: &str, key: &Key) -> R<()> {
 }
 fn cli_timestamp(d: &Document, s: &Scope, k: &str, binding: &Binding) -> R<String> {
     let repo = dest(&binding.repo, &binding.environment)?;
-    if !key_ok(k) {
-        return Err("reserved".into());
-    }
+    let name = d.actions_name(s, k, &binding.repo, &binding.environment)?;
     let mut c = gh();
-    let jq = format!(".[] | select(.name == \"{k}\") | .updatedAt");
+    let jq = format!(".[] | select(.name == \"{name}\") | .updatedAt");
     c.args([
         if d.def(s, k)?.kind == "secret" {
             "secret"

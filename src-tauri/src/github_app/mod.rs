@@ -3,7 +3,7 @@ mod api;
 mod tests;
 use crate::{
     integrations,
-    model::{key_ok, Binding, Document, Scope},
+    model::{Binding, Document, Scope},
     vault::{self, Key, R},
 };
 use api::{jwt, Api};
@@ -375,9 +375,7 @@ fn send_with(
     dest: Destination,
     key: &Key,
 ) -> R<()> {
-    if !key_ok(k) {
-        return Err("reserved".into());
-    }
+    let name = d.actions_name(s, k, dest.name, dest.env)?;
     let c = d.github_apps.get(&s.project).ok_or("app-config")?;
     let path = dest.path()?;
     c.permission(dest.id, dest.name, dest.permission(), Level::Write)?;
@@ -401,14 +399,14 @@ fn send_with(
         let key_id = pk["key_id"].as_str().ok_or("app-api")?;
         api.request(
             "PUT",
-            &format!("{path}/{k}"),
+            &format!("{path}/{name}"),
             &token,
             Some(json!({"encrypted_value":STANDARD.encode(sealed),"key_id":key_id})),
         )?
         .success()?;
     } else {
-        let body = json!({"name":k,"value":std::str::from_utf8(&bytes).map_err(|_|"format")?});
-        let update = api.request("PATCH", &format!("{path}/{k}"), &token, Some(body.clone()))?;
+        let body = json!({"name":name,"value":std::str::from_utf8(&bytes).map_err(|_|"format")?});
+        let update = api.request("PATCH", &format!("{path}/{name}"), &token, Some(body.clone()))?;
         if update.status == 404 {
             api.request("POST", &path, &token, Some(body))?.success()?;
         } else {
@@ -426,6 +424,7 @@ pub fn bind_for_read(d: &mut Document, s: &Scope, k: &str, key: &Key, b: Binding
 }
 fn bind_with(api: &Api, d: &mut Document, s: &Scope, k: &str, key: &Key, mut b: Binding) -> R<()> {
     d.local_entry(s, k)?;
+    b.name = d.actions_name(s, k, &b.repo, &b.environment)?.to_owned();
     b.remote = poll_with(api, d, s, k, key, &b)?;
     b.polled = chrono::Utc::now().to_rfc3339();
     d.entries
@@ -439,9 +438,7 @@ pub fn poll(d: &Document, s: &Scope, k: &str, key: &Key, b: &Binding) -> R<Strin
     poll_with(&Api::github(), d, s, k, key, b)
 }
 fn poll_with(api: &Api, d: &Document, s: &Scope, k: &str, key: &Key, b: &Binding) -> R<String> {
-    if !key_ok(k) {
-        return Err("reserved".into());
-    }
+    let name = d.actions_name(s, k, &b.repo, &b.environment)?;
     let c = d.github_apps.get(&s.project).ok_or("app-config")?;
     let remote = b
         .app
@@ -456,7 +453,7 @@ fn poll_with(api: &Api, d: &Document, s: &Scope, k: &str, key: &Key, b: &Binding
     };
     let path = dest.path()?;
     let token = scoped_token(api, c, &dest, key, Level::Read)?;
-    let response = api.request("GET", &format!("{path}/{k}"), &token, None)?;
+    let response = api.request("GET", &format!("{path}/{name}"), &token, None)?;
     // A GitHub 404 can mean hidden/inaccessible; do not claim a credential is absent.
     let data = response.success()?;
     let timestamp = data["updated_at"].as_str().ok_or("app-api")?;

@@ -8,6 +8,13 @@ export type Def = {
   kind: string;
   targets: string[];
 };
+export type ActionsMapping = {
+  name: string;
+  repo: string;
+  environment: string;
+  workflow: string;
+  job: string;
+};
 export type Row = {
   def: Def;
   present: boolean;
@@ -28,7 +35,9 @@ export type Row = {
   display: string | null;
   expires: string | null;
   synced: string | null;
+  actionsMapping?: ActionsMapping | null;
   binding?: {
+    name?: string;
     repo: string;
     environment: string;
     automatic: boolean;
@@ -70,7 +79,23 @@ export type ExpiryItem = {
   flags: ExpiryState[];
   state: ExpiryState;
 };
+export type ReadinessIssue = "missing" | "expired" | "soon" | "invalid";
+export type ReadinessChannel = {
+  scope: Scope;
+  project: string;
+  items: {
+    key: string;
+    name: string;
+    guide: string;
+    requirement: "required" | "conditional" | "optional";
+    present: boolean;
+    issues: ReadinessIssue[];
+    expires: string | null;
+    actions_name: string | null;
+  }[];
+};
 export type Sheet = {
+  readinessOverview?: { as_of: string; channels: ReadinessChannel[] };
   expiryOverview?: { as_of: string; items: ExpiryItem[] };
   appleReport?: {
     id: string;

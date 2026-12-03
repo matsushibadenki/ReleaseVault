@@ -329,6 +329,52 @@ fn tauri_cli_signatures_verify_and_tampering_fails() {
     assert!(check_conf(&mut d, &s, b"{}", &key).is_err());
 }
 
+#[test]
+fn actions_mapping_applies_to_the_selected_job_and_survives_value_changes() {
+    let mut doc = Document::initial();
+    let scope = Scope::default();
+    let field = "APPLE_CERTIFICATE";
+    let other = "APPLE_CERTIFICATE_PASSWORD";
+    let repo = "demo/test";
+    let mapping = model::ActionsMapping {
+        name: "APPLE_CERTIFICATE_P12".into(),
+        repo: repo.into(),
+        environment: "MacSigning".into(),
+        workflow: workflow_pr::FILE.into(),
+        job: "build_darwin_aarch64".into(),
+    };
+    // Old backups deserialize without mapping information.
+    let mut old = serde_json::to_value(&doc).unwrap();
+    old.as_object_mut().unwrap().remove("actions_mappings");
+    doc = serde_json::from_value(old).unwrap();
+    assert_eq!(doc.actions_name(&scope, field, repo, "").unwrap(), field);
+
+    doc.set_actions_mapping(&scope, field, Some(mapping.clone())).unwrap();
+    assert_eq!(doc.actions_name(&scope, field, repo, "MacSigning").unwrap(), mapping.name);
+    assert_eq!(doc.actions_name(&scope, field, repo, "Other").unwrap_err(), "actions-mapping-target");
+    assert_eq!(doc.set_actions_mapping(&scope, other, Some(mapping.clone())).unwrap_err(), "actions-mapping-duplicate");
+
+    let key = Zeroizing::new(vault::random());
+    doc.save(&scope, field, b"fixture", "", &key).unwrap();
+    record_sent(&mut doc, &scope, field, repo, "MacSigning", None).unwrap();
+    assert_eq!(doc.entry(&scope, field).unwrap().binding.as_ref().unwrap().name, mapping.name);
+    let platforms = ["darwin-aarch64".into(), "darwin-x86_64".into()];
+    let yaml = publishing::project_workflow(&doc, &scope, &platforms, repo).unwrap();
+    let (arm, intel) = yaml.split_once("  build_darwin_x86_64:").unwrap();
+    assert!(arm.contains("environment: \"MacSigning\""));
+    assert!(arm.contains("APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}"));
+    assert!(intel.contains("APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}"));
+    assert_eq!(publishing::project_workflow(&doc, &scope, &platforms, "demo/other").unwrap_err(), "actions-mapping-target");
+
+    let staging = Scope { env: "Staging".into(), ..scope.clone() };
+    assert!(doc.actions_mapping(&staging, field).is_none());
+    let renamed = model::ActionsMapping { name: "NEW_CERTIFICATE".into(), ..mapping };
+    doc.set_actions_mapping(&scope, field, Some(renamed)).unwrap();
+    assert!(doc.entry(&scope, field).unwrap().binding.is_none());
+    doc.save(&scope, field, b"new-fixture", "", &key).unwrap();
+    assert_eq!(doc.actions_name(&scope, field, repo, "MacSigning").unwrap(), "NEW_CERTIFICATE");
+}
+
 #[cfg(unix)]
 #[test]
 fn github_connector_uses_stdin_scope_and_only_records_success() {
@@ -367,6 +413,17 @@ fn github_connector_uses_stdin_scope_and_only_records_success() {
         d.entry(&s, k).unwrap().binding.as_ref().unwrap().repo,
         "demo/test"
     );
+    d.set_actions_mapping(&s, k, Some(model::ActionsMapping {
+        name: "SIGNING_PASSWORD".into(),
+        repo: "demo/test".into(),
+        environment: "Staging".into(),
+        workflow: "".into(),
+        job: "".into(),
+    })).unwrap();
+    std::fs::write(&fake, "#!/bin/sh\ntest \"$*\" = 'secret set SIGNING_PASSWORD --repo github.com/demo/test --env Staging' || exit 2\ntest \"$(cat)\" = 'fixture-only' || exit 3\n").unwrap();
+    github_with(&mut d, &s, k, "demo/test", "Staging", &key, Command::new(&fake)).unwrap();
+    assert_eq!(d.entry(&s, k).unwrap().binding.as_ref().unwrap().name, "SIGNING_PASSWORD");
+
 }
 
 #[test]
@@ -795,13 +852,13 @@ fn multi_os_workflow_selects_only_configured_targets_and_isolates_artifacts() {
         "linux-x86_64",
     ]
     .map(String::from);
-    assert!(publishing::project_workflow(&d, &s, &all).is_err());
-    assert!(publishing::project_workflow(&d, &s, &[]).is_err());
-    assert!(publishing::project_workflow(&d, &s, &["bad\n    run: injected".into()]).is_err());
+    assert!(publishing::project_workflow(&d, &s, &all, "").is_err());
+    assert!(publishing::project_workflow(&d, &s, &[], "").is_err());
+    assert!(publishing::project_workflow(&d, &s, &["bad\n    run: injected".into()], "").is_err());
     d.projects[0]
         .targets
         .extend(["windows-exe".into(), "linux-appimage".into()]);
-    let yaml = publishing::project_workflow(&d, &s, &all).unwrap();
+    let yaml = publishing::project_workflow(&d, &s, &all, "").unwrap();
     assert_eq!(yaml.matches("      - uses: actions/checkout@v4").count(), 4);
     assert_eq!(yaml.matches("environment: Production").count(), 4);
     assert_eq!(
@@ -819,12 +876,12 @@ fn multi_os_workflow_selects_only_configured_targets_and_isolates_artifacts() {
     assert!(yaml.contains("merge-multiple: false"));
     assert!(yaml.contains("No signed updater artifacts were generated"));
     assert!(yaml.contains("createUpdaterArtifacts:true"));
-    assert!(publishing::project_workflow(&d, &s, &[all[0].clone(), all[0].clone()]).is_err());
+    assert!(publishing::project_workflow(&d, &s, &[all[0].clone(), all[0].clone()], "").is_err());
     let invalid = Scope {
         env: "Production\nrun: injected".into(),
         ..s.clone()
     };
-    assert!(publishing::project_workflow(&d, &invalid, &all).is_err());
+    assert!(publishing::project_workflow(&d, &invalid, &all, "").is_err());
     if let Ok(file) = std::env::var("RV_WORKFLOW_QA") {
         std::fs::write(file, &yaml).unwrap();
     }
@@ -994,4 +1051,154 @@ fn expiry_overview_handles_today_and_unset_dates() {
         expiry::overview(&d, &s, today).items[0].state,
         expiry::State::Valid
     );
+}
+
+#[test]
+fn actions_templates_export_only_mapped_metadata_for_one_destination() {
+    use crate::actions_templates::{render, Format};
+
+    let scope = Scope::default();
+    let key = Zeroizing::new(vault::random());
+    let mut doc = Document::initial();
+    let repo = "demo/example";
+    let environment = "Production";
+    doc.projects[0].development_directory = "/private/dev-path".into();
+    doc.save(&scope, "APPLE_CERTIFICATE", b"TEST_CERTIFICATE_CONTENT", "", &key)
+        .unwrap();
+    doc.save(&scope, "GITHUB_SSH_KEY_PATH", b"/private/ssh-key", "", &key)
+        .unwrap();
+
+    let mapping = |name: &str, env: &str| model::ActionsMapping {
+        name: name.into(),
+        repo: repo.into(),
+        environment: env.into(),
+        workflow: String::new(),
+        job: String::new(),
+    };
+    doc.set_actions_mapping(&scope, "APPLE_CERTIFICATE", Some(mapping("P12_FILE", environment)))
+        .unwrap();
+    doc.set_actions_mapping(&scope, "APPLE_TEAM_ID", Some(mapping("TEAM_ID", environment)))
+        .unwrap();
+    doc.set_actions_mapping(&scope, "APPLE_PASSWORD", Some(mapping("OTHER_ENV_PASSWORD", "QA")))
+        .unwrap();
+
+    // A mapping can be exported before the corresponding value has been stored.
+    assert!(!doc.entries.contains_key(&Document::address(&scope, "APPLE_TEAM_ID")));
+
+    let dotenv = render(&doc, &scope, repo, environment, Format::Dotenv, "ja").unwrap();
+    assert!(dotenv.contains("# GitHub Secret: P12_FILE\nAPPLE_CERTIFICATE=REPLACE_ME"));
+    assert!(dotenv.contains("# GitHub Variable: TEAM_ID\nAPPLE_TEAM_ID=REPLACE_ME"));
+    let commands = render(&doc, &scope, repo, environment, Format::Commands, "en").unwrap();
+    assert!(commands.contains("gh secret set P12_FILE --repo 'github.com/demo/example' --env 'Production' < 'REPLACE_WITH_APPLE_CERTIFICATE_INPUT_FILE'"));
+    assert!(commands.contains("gh variable set TEAM_ID --repo 'github.com/demo/example' --env 'Production'"));
+    let checklist = render(&doc, &scope, repo, environment, Format::Checklist, "zh").unwrap();
+    assert!(checklist.contains("- [ ] Secret `P12_FILE` ← `APPLE_CERTIFICATE`"));
+
+    for text in [dotenv, commands, checklist] {
+        for absent in ["TEST_CERTIFICATE_CONTENT", "/private/", "OTHER_ENV_PASSWORD", "GITHUB_SSH_KEY_PATH"] {
+            assert!(!text.contains(absent));
+        }
+    }
+    assert_eq!(
+        render(&doc, &scope, "demo/other", environment, Format::Checklist, "en").unwrap_err(),
+        "actions-templates-empty"
+    );
+}
+
+#[test]
+fn actions_mapping_rejects_names_used_by_legacy_bindings() {
+    let scope = Scope::default();
+    let key = Zeroizing::new(vault::random());
+    let mut doc = Document::initial();
+    let repo = "demo/example";
+    let legacy = "APPLE_CERTIFICATE";
+    doc.save(&scope, legacy, b"fixture", "", &key).unwrap();
+    record_sent(&mut doc, &scope, legacy, repo, "", None).unwrap();
+    // Old vault documents predate the binding name field.
+    doc.entries.get_mut(&Document::address(&scope, legacy)).unwrap()
+        .binding.as_mut().unwrap().name.clear();
+
+    let mapping = model::ActionsMapping {
+        name: legacy.into(),
+        repo: repo.into(),
+        environment: String::new(),
+        workflow: String::new(),
+        job: String::new(),
+    };
+    assert_eq!(
+        doc.set_actions_mapping(&scope, "APPLE_CERTIFICATE_PASSWORD", Some(mapping.clone())).unwrap_err(),
+        "actions-mapping-duplicate"
+    );
+    // Repository and Environment are independent and Secret/Variable namespaces are distinct.
+    assert!(doc.set_actions_mapping(&scope, "APPLE_TEAM_ID", Some(mapping.clone())).is_ok());
+    assert!(doc.set_actions_mapping(&scope, "APPLE_CERTIFICATE_PASSWORD", Some(model::ActionsMapping {
+        environment: "Production".into(), ..mapping
+    })).is_ok());
+}
+
+#[test]
+fn readiness_checks_each_channel_and_environment_without_revealing_values() {
+    use crate::readiness::{overview, Requirement, State};
+
+    let mut doc = Document::initial();
+    let key = Zeroizing::new(vault::random());
+    let direct = Scope::default();
+    let store = Scope { target: "mac-store".into(), ..direct.clone() };
+    let other = doc.add_project("Second app", vec!["ios".into(), "linux-deb".into()]).unwrap();
+    let ios = Scope { project: other, target: "ios".into(), ..direct.clone() };
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+
+    doc.save(&store, "APPLE_STORE_CERTIFICATE", b"CONFIDENTIAL_VALUE", "2026-12-03", &key).unwrap();
+    doc.link(&ios, "APPLE_STORE_CERTIFICATE", store.project).unwrap();
+    doc.save(&store, "APPLE_PROVISIONING_PROFILE", b"PROFILE_CONTENT", "2027-01-03", &key).unwrap();
+    doc.entries
+        .get_mut(&Document::address(&store, "APPLE_PROVISIONING_PROFILE")).unwrap()
+        .apple_check = Some(apple_api::Evidence {
+            kind: "profiles".into(),
+            id: "fixture".into(),
+            name: "fixture".into(),
+            checked: "2026-12-03".into(),
+            state: "INVALID".into(),
+        });
+    doc.save(&direct, "APPLE_PASSWORD", b"APP_PASSWORD", "2026-12-04", &key).unwrap();
+    doc.save(&direct, "APPLE_API_KEY", b"API_OPTIONAL_VALUE", "2027-01-04", &key).unwrap();
+    doc.set_actions_mapping(&direct, "TAURI_SIGNING_PRIVATE_KEY", Some(model::ActionsMapping {
+        name: "DEMO_UPDATER_PRIVATE_KEY".into(),
+        repo: "demo/example".into(),
+        environment: "Production".into(),
+        workflow: String::new(),
+        job: String::new(),
+    })).unwrap();
+
+    let view = overview(&doc, today);
+    assert_eq!(view.channels.len(), 12);
+    let channel = |scope: &Scope| view.channels.iter().find(|item| &item.scope == scope).unwrap();
+
+    let items = &channel(&direct).items;
+    let bundle = items.iter().find(|item| item.key == "APPLE_BUNDLE_ID").unwrap();
+    assert_eq!(bundle.requirement, Requirement::Required);
+    assert_eq!(bundle.issues, [State::Missing]);
+    let app_password = items.iter().find(|item| item.key == "APPLE_PASSWORD").unwrap();
+    assert_eq!(app_password.issues, [State::Soon]);
+    let api_key = items.iter().find(|item| item.key == "APPLE_API_KEY").unwrap();
+    assert!(api_key.issues.is_empty());
+    let updater = items.iter().find(|item| item.key == "TAURI_SIGNING_PRIVATE_KEY").unwrap();
+    assert_eq!(updater.requirement, Requirement::Conditional);
+    assert_eq!(updater.issues, [State::Missing]);
+    assert_eq!(updater.actions_name.as_deref(), Some("DEMO_UPDATER_PRIVATE_KEY"));
+    assert!(!items.iter().any(|item| item.key == "APPLE_ACCOUNT_PASSWORD"));
+    let staging = Scope { env: "Staging".into(), ..direct.clone() };
+    assert!(!channel(&staging).items.iter().any(|item| item.key.starts_with("TAURI_")));
+    let deb = Scope { target: "linux-deb".into(), ..ios.clone() };
+    assert!(channel(&deb).items.is_empty());
+
+    let shared = channel(&ios).items.iter().find(|item| item.key == "APPLE_STORE_CERTIFICATE").unwrap();
+    assert!(shared.present);
+    assert_eq!(shared.issues, [State::Expired]);
+    let profile = channel(&store).items.iter().find(|item| item.key == "APPLE_PROVISIONING_PROFILE").unwrap();
+    assert_eq!(profile.issues, [State::Invalid, State::Soon]);
+    let data = serde_json::to_string(&view).unwrap();
+    for excluded in ["CONFIDENTIAL_VALUE", "PROFILE_CONTENT", "APP_PASSWORD", "API_OPTIONAL_VALUE", "cipher"] {
+        assert!(!data.contains(excluded));
+    }
 }

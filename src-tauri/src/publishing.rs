@@ -84,7 +84,7 @@ const BUILD_TARGETS: [BuildTarget; 4] = [
         triple: "x86_64-unknown-linux-gnu",
     },
 ];
-pub fn workflow(s: &Scope) -> R<String> {
+pub fn workflow(d: &Document, s: &Scope, repo: &str) -> R<String> {
     let platform = match s.target.as_str() {
         "mac-direct" => "darwin-aarch64",
         "windows-direct" | "windows-exe" => "windows-x86_64",
@@ -92,7 +92,7 @@ pub fn workflow(s: &Scope) -> R<String> {
         _ => return Err("scope".into()),
     };
     build_workflow(
-        &s.env,
+        d, s, repo,
         &[BUILD_TARGETS
             .iter()
             .find(|t| t.platform == platform)
@@ -100,7 +100,7 @@ pub fn workflow(s: &Scope) -> R<String> {
             .ok_or("scope")?],
     )
 }
-pub fn project_workflow(d: &Document, s: &Scope, platforms: &[String]) -> R<String> {
+pub fn project_workflow(d: &Document, s: &Scope, platforms: &[String], repo: &str) -> R<String> {
     let project = d.project(s)?;
     if platforms.is_empty() || platforms.len() > BUILD_TARGETS.len() {
         return Err("scope".into());
@@ -121,15 +121,15 @@ pub fn project_workflow(d: &Document, s: &Scope, platforms: &[String]) -> R<Stri
         }
         selected.push(*target);
     }
-    build_workflow(&s.env, &selected)
+    build_workflow(d, s, repo, &selected)
 }
-fn build_workflow(environment: &str, targets: &[BuildTarget]) -> R<String> {
-    if !crate::model::ENVS.contains(&environment) {
+fn build_workflow(d: &Document, s: &Scope, repo: &str, targets: &[BuildTarget]) -> R<String> {
+    if !crate::model::ENVS.contains(&s.env.as_str()) {
         return Err("scope".into());
     }
     let mut yaml=String::from("name: Build signed updater artifacts\non: workflow_dispatch\npermissions:\n  contents: read\njobs:\n");
     for target in targets {
-        yaml.push_str(&build_job(environment, *target));
+        yaml.push_str(&build_job(d, s, repo, *target)?);
     }
     yaml.push_str(
         "  collect:\n    name: Collect updater artifacts\n    runs-on: ubuntu-24.04\n    needs:\n",
@@ -158,10 +158,69 @@ fn build_workflow(environment: &str, targets: &[BuildTarget]) -> R<String> {
     );
     Ok(yaml)
 }
-fn build_job(environment: &str, target: BuildTarget) -> String {
-    let job_id = target.platform.replace('-', "_");
+fn build_job(d: &Document, s: &Scope, repo: &str, target: BuildTarget) -> R<String> {
+    let job_id = format!("build_{}", target.platform.replace('-', "_"));
+    let mut fields = vec![
+        (PRIVATE, "secrets", PRIVATE),
+        ("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "secrets", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"),
+    ];
+    if target.distribution == "mac-direct" {
+        fields.extend([
+            ("P8", "secrets", "APPLE_API_KEY_P8"),
+            ("APPLE_CERTIFICATE", "secrets", "APPLE_CERTIFICATE"),
+            ("APPLE_CERTIFICATE_PASSWORD", "secrets", "APPLE_CERTIFICATE_PASSWORD"),
+            ("APPLE_ID", "secrets", "APPLE_ID"),
+            ("APPLE_PASSWORD", "secrets", "APPLE_PASSWORD"),
+            ("APPLE_SIGNING_IDENTITY", "vars", "APPLE_SIGNING_IDENTITY"),
+            ("APPLE_API_ISSUER", "vars", "APPLE_API_ISSUER"),
+            ("APPLE_API_KEY", "vars", "APPLE_API_KEY"),
+            ("APPLE_TEAM_ID", "vars", "APPLE_TEAM_ID"),
+        ]);
+    }
+    let distribution = if target.distribution == "windows-direct"
+        && !d.project(s)?.targets.iter().any(|item| item == "windows-direct")
+    {
+        "windows-exe"
+    } else {
+        target.distribution
+    };
+    let job_scope = Scope { target: distribution.into(), ..s.clone() };
+    let mut environment: Option<&str> = None;
+    let mut refs = String::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (variable, context, field) in fields {
+        let mapping = d.actions_mapping(s, field).filter(|mapping| {
+            (mapping.workflow.is_empty()
+                || mapping.workflow == crate::workflow_pr::FILE
+                || mapping.workflow == "build-updater.yml")
+                && (mapping.job.is_empty() || mapping.job == job_id)
+        });
+        let name = if let Some(mapping) = mapping {
+            if !mapping.repo.eq_ignore_ascii_case(repo) {
+                return Err("actions-mapping-target".into());
+            }
+            if !mapping.environment.is_empty() {
+                if environment.is_some_and(|env| !env.eq_ignore_ascii_case(&mapping.environment)) {
+                    return Err("actions-mapping-environment".into());
+                }
+                environment = Some(&mapping.environment);
+            }
+            d.actions_name(&job_scope, field, repo, &mapping.environment)?
+        } else {
+            field
+        };
+        if !names.insert((context, name)) {
+            return Err("actions-mapping-duplicate".into());
+        }
+        refs.push_str(&format!("          {variable}: ${{{{ {context}.{name} }}}}\n"));
+    }
+    // Repository-level values are available inside an environment-bound job.
+    let environment = match environment {
+        Some(name) if name != s.env => serde_json::to_string(name).map_err(|_| "format")?,
+        _ => s.env.clone(),
+    };
     let mut yaml = format!(
-        r#"  build_{job_id}:
+        r#"  {job_id}:
     name: Build {platform}
     runs-on: {runner}
     timeout-minutes: 60
@@ -224,38 +283,7 @@ fn build_job(environment: &str, target: BuildTarget) -> String {
         yaml.push_str(&format!("        shell: bash\n        run: {command}\n"));
     }
     yaml.push_str("        env:\n");
-    for field in [PRIVATE, "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"] {
-        yaml.push_str(&format!("          {field}: ${{{{ secrets.{field} }}}}\n"));
-    }
-    if target.distribution == "mac-direct" {
-        yaml.push_str("          P8: ${{ secrets.APPLE_API_KEY_P8 }}\n");
-        for (context, fields) in [
-            (
-                "secrets",
-                vec![
-                    "APPLE_CERTIFICATE",
-                    "APPLE_CERTIFICATE_PASSWORD",
-                    "APPLE_ID",
-                    "APPLE_PASSWORD",
-                ],
-            ),
-            (
-                "vars",
-                vec![
-                    "APPLE_SIGNING_IDENTITY",
-                    "APPLE_API_ISSUER",
-                    "APPLE_API_KEY",
-                    "APPLE_TEAM_ID",
-                ],
-            ),
-        ] {
-            for field in fields {
-                yaml.push_str(&format!(
-                    "          {field}: ${{{{ {context}.{field} }}}}\n"
-                ));
-            }
-        }
-    }
+    yaml.push_str(&refs);
     yaml.push_str(&format!(
         r#"      - name: Check updater signature files
         shell: bash
@@ -291,7 +319,7 @@ fn build_job(environment: &str, target: BuildTarget) -> String {
         triple = target.triple,
         platform = target.platform
     ));
-    yaml
+    Ok(yaml)
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

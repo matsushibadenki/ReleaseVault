@@ -256,6 +256,19 @@ export function Inspector(p: WorkProps & { row: Row; back?: () => void }) {
       {!["APPLE_ACCOUNT_PASSWORD", "GITHUB_SSH_KEY_PATH"].includes(d.key) && (
         <section>
           <h3>GitHub Actions</h3>
+          <button onClick={() => show("actions-mapping")}>
+            <Pencil size={14} />
+            {t("対応先を編集", "Edit Actions mapping", "编辑 Actions 映射")}
+          </button>
+          {r.actionsMapping && (
+            <div className="stack">
+              <small>{r.actionsMapping.repo} · {r.actionsMapping.environment || "Repository"}</small>
+              <code>{r.actionsMapping.name}</code>
+              {(r.actionsMapping.workflow || r.actionsMapping.job) && (
+                <small>{[r.actionsMapping.workflow, r.actionsMapping.job].filter(Boolean).join(" · ")}</small>
+              )}
+            </div>
+          )}
           <button disabled={!r.present} onClick={() => show("github")}>
             <RefreshCw size={14} />
             {d.kind === "secret"

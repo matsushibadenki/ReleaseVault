@@ -115,6 +115,36 @@ export function errorText(code: string, t: T) {
         "The public key has changed. Remove and verify the affected platform again.",
         "验证后公钥已更改。请移除并重新验证对应平台。",
       );
+    case "actions-templates-empty":
+      return t(
+        "この登録先に保存済みのActions対応設定がありません。",
+        "This destination has no saved Actions mappings.",
+        "此目标没有已保存的 Actions 映射。",
+      );
+    case "actions-mapping-name":
+      return t(
+        "GitHubの名前は英数字とアンダースコアで指定してください。数字や GITHUB_ では始められません。",
+        "Use letters, digits and underscores. Names cannot start with a digit or GITHUB_.",
+        "名称可以使用字母、数字和下划线，且不能以数字或 GITHUB_ 开头。",
+      );
+    case "actions-mapping-target":
+      return t(
+        "保存したActionsの対応先と一致しません。リポジトリとEnvironmentを確認してください。",
+        "The destination differs from the saved Actions mapping. Check the repository and environment.",
+        "目标与已保存的 Actions 映射不一致。请检查仓库和环境。",
+      );
+    case "actions-mapping-environment":
+      return t(
+        "同じビルドジョブに複数のEnvironmentは指定できません。Actionsの対応表を確認してください。",
+        "A build job can use only one environment. Check the Actions mappings.",
+        "一个构建作业只能使用一个环境，请检查 Actions 映射。",
+      );
+    case "actions-mapping-duplicate":
+      return t(
+        "同じ登録先の同名の項目が、すでに別のVault項目に割り当てられています。",
+        "Another vault item already uses this name at the same destination.",
+        "同一目标下的该名称已分配给其他保险库项目。",
+      );
     case "vault-only":
       return t(
         "このパスワードは保管庫でのみ管理します。",

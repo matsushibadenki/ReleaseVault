@@ -229,12 +229,21 @@ fn variables_create_on_missing_and_fail_closed() {
     let (mut d, s, key, _) = setup();
     let k = "APPLE_TEAM_ID";
     d.save(&s, k, b"fixture", "", &key).unwrap();
+    d.set_actions_mapping(&s, k, Some(crate::model::ActionsMapping {
+        name: "SIGNING_TEAM".into(),
+        repo: NAME.into(),
+        environment: String::new(),
+        workflow: String::new(),
+        job: String::new(),
+    })).unwrap();
     let (api, log) = server(vec![
         token(),
         (403, Value::Null),
         token(),
         (404, Value::Null),
         (201, Value::Null),
+        token(),
+        (200, json!({"updated_at":"2026-01-01T00:00:00Z"})),
     ]);
     assert_eq!(
         send_with(&api, &mut d, &s, k, dest(false, ""), &key).unwrap_err(),
@@ -265,17 +274,20 @@ fn variables_create_on_missing_and_fail_closed() {
     );
     assert!(d.local_entry(&s, k).unwrap().binding.is_none());
     send_with(&api, &mut d, &s, k, dest(false, ""), &key).unwrap();
+    let binding = d.local_entry(&s, k).unwrap().binding.as_ref().unwrap();
+    assert_eq!(poll_with(&api, &d, &s, k, &key, binding).unwrap(), "2026-01-01T00:00:00Z");
     let log = log.join().unwrap();
+    assert_eq!(log[6].route, "GET /repos/studio/mobile/actions/variables/SIGNING_TEAM");
     assert_eq!(
         log[0].body,
         json!({"repository_ids":[17],"permissions":{"actions_variables":"write"}})
     );
     assert_eq!(
         log[1].route,
-        "PATCH /repos/studio/mobile/actions/variables/APPLE_TEAM_ID"
+        "PATCH /repos/studio/mobile/actions/variables/SIGNING_TEAM"
     );
     assert_eq!(log[4].route, "POST /repos/studio/mobile/actions/variables");
-    assert_eq!(log[4].body, json!({"name":k,"value":"fixture"}));
+    assert_eq!(log[4].body, json!({"name":"SIGNING_TEAM","value":"fixture"}));
 }
 
 #[test]

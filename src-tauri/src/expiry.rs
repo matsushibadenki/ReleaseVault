@@ -56,7 +56,7 @@ fn tracked(def: &Def, entry: &Entry) -> bool {
                 "WINDOWS_PFX" | "ANDROID_KEYSTORE" | "PLAY_UPLOAD_KEYSTORE"
             ))
 }
-fn assess(def: &Def, entry: &Entry, today: NaiveDate) -> (Vec<State>, Option<i64>) {
+pub(crate) fn assess(def: &Def, entry: &Entry, today: NaiveDate) -> (Vec<State>, Option<i64>) {
     let mut flags = Vec::new();
     let days = NaiveDate::parse_from_str(&entry.expires, "%Y-%m-%d")
         .ok()

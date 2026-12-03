@@ -1,5 +1,6 @@
 import React from "react";
 import { ExpiryOverview } from "./ExpiryOverview";
+import { ReadinessOverview } from "./ReadinessOverview";
 import { Inspector } from "./Inspector";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -8,6 +9,7 @@ import {
   FileJson,
   CalendarCheck,
   CalendarClock,
+  ClipboardCheck,
   LockKeyhole,
   FolderClosed,
   Github,
@@ -145,15 +147,24 @@ export function Workspace(p: WorkProps) {
     setSidebarWidth(next);
     localStorage.setItem(sidebarWidthKey, String(next));
   };
+  const overview = view === "expiry" || view === "readiness";
+  const openFromOverview = (scope: Scope, key = "") => {
+    search("");
+    setFilter("all");
+    mark([]);
+    setView("sheet");
+    choose(scope, key);
+    detail(Boolean(key));
+  };
   if (floating) return row ? <Inspector {...p} row={row} /> : null;
   return (
     <div
       style={sidebarWidth ? ({ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties) : undefined}
       className={
         "work" +
-        (s.floating || view === "expiry" ? " detached" : "") +
+        (s.floating || overview ? " detached" : "") +
         (nav ? " nav-open" : "") +
-        (narrowDetail && view !== "expiry" ? " detail-open" : "")
+        (narrowDetail && !overview ? " detail-open" : "")
       }
     >
       <aside className="sidebar">
@@ -161,6 +172,16 @@ export function Workspace(p: WorkProps) {
           <Mark />
           ReleaseVault
         </div>
+        <button
+          className={"nav " + (view === "readiness" ? "active" : "")}
+          onClick={() => {
+            setView("readiness");
+            setNav(false);
+          }}
+        >
+          <ClipboardCheck />
+          {t("配布の準備状況", "Release readiness", "发布准备情况")}
+        </button>
         <button
           className={"nav " + (view === "expiry" ? "active" : "")}
           onClick={() => {
@@ -216,6 +237,10 @@ export function Workspace(p: WorkProps) {
           >
             <Github />
             GitHub App
+          </button>
+          <button className="nav" onClick={() => show("actions-mappings")}>
+            <Table2 />
+            {t("Actionsの対応表", "Actions mappings", "Actions 映射表")}
           </button>
           <button className="nav" onClick={() => show("actions")}>
             <PlayCircle />
@@ -289,7 +314,7 @@ export function Workspace(p: WorkProps) {
               click={() => setNav(!nav)}
             />
             <FolderClosed size={13} />
-            {view === "expiry" ? (
+            {overview ? (
               t("すべてのプロジェクト", "All projects", "所有项目")
             ) : (
               <>
@@ -305,9 +330,11 @@ export function Workspace(p: WorkProps) {
                 ? t("資格情報シート", "Credential sheet", "凭据表")
                 : view === "expiry"
                   ? t("期限の一覧", "Expiry overview", "到期总览")
-                  : t("操作履歴", "Activity log", "操作记录")}
+                  : view === "readiness"
+                    ? t("配布の準備状況", "Release readiness", "发布准备情况")
+                    : t("操作履歴", "Activity log", "操作记录")}
             </h1>
-            {view === "expiry" ? (
+            {overview ? (
               <Btn
                 icon={Table2}
                 title={t("資格情報シート", "Credential sheet", "凭据表")}
@@ -325,7 +352,7 @@ export function Workspace(p: WorkProps) {
               </select>
             )}
           </div>
-          {view !== "expiry" && (
+          {!overview && (
             <div className="stats">
               <span>
                 {t("項目", "Items", "项目")} <b>{s.rows.length}</b>
@@ -351,20 +378,10 @@ export function Workspace(p: WorkProps) {
             </div>
           )}
         </header>
-        {view === "expiry" ? (
-          <ExpiryOverview
-            snap={s}
-            t={t}
-            open={(item) => {
-              search("");
-              setFilter("all");
-              mark([]);
-              anchor.current = item.def.key;
-              setView("sheet");
-              choose(item.scope, item.def.key);
-              detail(true);
-            }}
-          />
+        {view === "readiness" ? (
+          <ReadinessOverview snap={s} t={t} open={openFromOverview} />
+        ) : view === "expiry" ? (
+          <ExpiryOverview snap={s} t={t} open={(item) => openFromOverview(item.scope, item.def.key)} />
         ) : view === "sheet" ? (
           <>
             <div className="toolbar">
@@ -577,7 +594,7 @@ export function Workspace(p: WorkProps) {
           </section>
         )}
       </main>
-      {view !== "expiry" && !s.floating && row && (
+      {!overview && !s.floating && row && (
         <Inspector {...p} row={row} back={() => detail(false)} />
       )}
     </div>

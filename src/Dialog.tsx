@@ -6,6 +6,7 @@ import { AppleResources } from "./AppleResources";
 import { WorkflowPreview } from "./WorkflowPreview";
 import { ReleaseDraft } from "./ReleaseDraft";
 import { ActionsReport } from "./ActionsReport";
+import { ActionsTemplates } from "./ActionsTemplates";
 import { GitHubAccess } from "./GitHubAccess";
 import references from "../resources/sources.json";
 import { Btn } from "./controls";
@@ -36,6 +37,7 @@ export function Dialog({
   submit,
   show,
   action,
+  editMapping,
 }: {
   modal: string;
   row?: Row;
@@ -49,6 +51,7 @@ export function Dialog({
   show: (modal: string) => void;
   action: (op: string, data: FormValues) => void;
   submit: (d: FormValues) => void;
+  editMapping: (key: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -151,23 +154,30 @@ export function Dialog({
     (repo) => repo.name === workflowRepo,
   );
   const isProject = m === "project" || m === "edit-project";
+  const mapping = row?.actionsMapping;
   const [picked, pick] = useState<string[]>(
       m === "edit-project" ? existing.targets : ["mac-direct", "mac-store"],
     ),
     [repo, setRepo] = useState(
-      snap.rows.find((x) => x.def.key === "RELEASE_REPOSITORY")?.display || "",
+      mapping?.repo ?? row?.binding?.repo ??
+        snap.rows.find((x) => x.def.key === "RELEASE_REPOSITORY")?.display ?? "",
     ),
-    [env, setEnv] = useState(snap.githubApp ? "" : snap.scope.env);
+    [env, setEnv] = useState(
+      mapping?.environment ?? row?.binding?.environment ?? (snap.githubApp ? "" : snap.scope.env),
+    );
   const app = snap.githubApp;
   const inspect = m === "app-inspect";
   const eligible =
     app?.repos.filter((r) => {
+      if (mapping && r.name.toLowerCase() !== mapping.repo.toLowerCase()) return false;
       const level =
         r.grants[env ? "environments" : secret ? "secrets" : "variables"];
       return inspect ? level !== "none" : level === "write";
     }) ?? [];
-  const selectedRepo = eligible.find((r) => r.name === repo);
+  const selectedRepo = eligible.find((r) => r.name.toLowerCase() === repo.toLowerCase());
   const titles: Record<string, string> = {
+    "actions-mapping": t("Actionsの対応先を編集", "Edit Actions mapping", "编辑 Actions 映射"),
+    "actions-mappings": t("Actionsの対応表", "Actions mappings", "Actions 映射表"),
     "app-inspect": t(
       "GitHubの登録日時を照会",
       "Check GitHub timestamp",
@@ -261,7 +271,7 @@ export function Dialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (m === "actions" || m === "release" || m === "apple") return;
+          if (["actions", "release", "apple", "actions-mappings"].includes(m)) return;
           const f = e.currentTarget;
           const values = Object.fromEntries(new FormData(f)) as Record<
             string,
@@ -273,7 +283,7 @@ export function Dialog({
             ...values,
             affected: affected.map(String),
             ...(isProject ? { targets: picked } : {}),
-            ...(m === "workflow" ? { targets: workflowTargets } : {}),
+            ...(m === "workflow" ? { targets: workflowTargets, repo: workflowRepo.trim() } : {}),
           });
           if (needsPass) {
             const pass = f.elements.namedItem("password") as HTMLInputElement;
@@ -296,6 +306,8 @@ export function Dialog({
           "custom",
           "backup",
           "actions",
+          "actions-mappings",
+          "actions-mapping",
           "release",
           "workflow",
           "workflow-review",
@@ -501,7 +513,7 @@ export function Dialog({
               )}
             </small>
             <label>
-              {t("PRの対象リポジトリ", "Repository for PR", "PR 目标仓库")}
+              {t("対象リポジトリ", "Target repository", "目标仓库")}
               {app ? (
                 <select
                   value={workflowRepo}
@@ -775,6 +787,65 @@ export function Dialog({
             )}
           </p>
         )}
+        {m === "actions-mappings" && (
+          <>
+            <small>{existing.name} · {targets[snap.scope.target]} · {snap.scope.env}</small>
+            <ActionsTemplates
+              rows={snap.rows}
+              t={t}
+              busy={busy}
+              exportTemplate={(data) => action("actions-templates-export", data)}
+            />
+            <div className="actions-mapping-list">
+              {snap.rows
+                .filter((item) => !["APPLE_ACCOUNT_PASSWORD", "GITHUB_SSH_KEY_PATH"].includes(item.def.key))
+                .map((item) => {
+                  const saved = item.actionsMapping;
+                  const old = item.binding;
+                  return (
+                    <button key={item.def.key} type="button" disabled={busy} onClick={() => editMapping(item.def.key)}>
+                      <strong>{credentialName(item.def, t)}</strong>
+                      <code>{item.def.kind === "secret" ? "Secret" : "Variable"} · {saved?.name || old?.name || item.def.key}</code>
+                      <small>{saved || old
+                        ? [saved?.repo ?? old?.repo, (saved?.environment ?? old?.environment) || "Repository", saved?.workflow, saved?.job].filter(Boolean).join(" · ")
+                        : t("対応先未設定", "Destination not mapped", "未设置目标")}</small>
+                    </button>
+                  );
+                })}
+            </div>
+          </>
+        )}
+        {m === "actions-mapping" && row && (
+          <>
+            <small>{credentialName(row.def, t)} · <code>{row.def.key}</code></small>
+            <label>
+              {secret ? t("Secret名", "Secret name", "Secret 名称") : t("Variable名", "Variable name", "Variable 名称")}
+              <input name="actions_name" defaultValue={mapping?.name || row.def.key}
+                maxLength={100} pattern="[A-Za-z_][A-Za-z0-9_]*" required />
+            </label>
+            <label>
+              {t("リポジトリ", "Repository", "仓库")}
+              <input name="repo" defaultValue={repo} placeholder="owner/repo" required />
+            </label>
+            <label>
+              {t("Environment（空欄でリポジトリ全体）", "Environment (blank for repository scope)", "环境（留空表示整个仓库）")}
+              <input name="environment" defaultValue={env} />
+            </label>
+            <label>
+              {t("ワークフロー（任意）", "Workflow (optional)", "工作流（可选）")}
+              <input name="workflow" defaultValue={mapping?.workflow || ""} placeholder=".github/workflows/build-updater.yml" maxLength={240} />
+            </label>
+            <label>
+              {t("ジョブID（任意）", "Job ID (optional)", "作业 ID（可选）")}
+              <input name="job" defaultValue={mapping?.job || ""} placeholder="build_darwin_aarch64" maxLength={240} />
+            </label>
+            {mapping && (
+              <button type="button" disabled={busy} onClick={() => action("actions-mapping-clear", {})}>
+                {t("対応設定を解除", "Remove mapping", "移除映射")}
+              </button>
+            )}
+          </>
+        )}
         {(m === "github" || inspect) && (
           <>
             <label>
@@ -828,6 +899,7 @@ export function Dialog({
                   name="repo"
                   placeholder="owner/repo"
                   value={repo}
+                  readOnly={!!mapping}
                   onChange={(e) => setRepo(e.target.value)}
                   required
                   autoFocus
@@ -843,6 +915,7 @@ export function Dialog({
               <input
                 name="environment"
                 value={env}
+                readOnly={!!mapping}
                 onChange={(e) => setEnv(e.target.value)}
               />
             </label>
@@ -852,7 +925,7 @@ export function Dialog({
                 github.com/{(app ? selectedRepo?.name : repo) || "owner/repo"}
                 <br />
                 {env || "Repository"} / {secret ? "Secrets" : "Variables"} /{" "}
-                {row?.def.key}
+                {mapping?.name ?? row?.def.key}
               </code>
             </div>
             <small>
@@ -970,11 +1043,12 @@ export function Dialog({
             {m === "actions" ||
             m === "release" ||
             m === "workflow-review" ||
+            m === "actions-mappings" ||
             m === "apple"
               ? t("閉じる", "Close", "关闭")
               : t("キャンセル", "Cancel", "取消")}
           </button>
-          {m !== "actions" &&
+          {m !== "actions-mappings" && m !== "actions" &&
             m !== "release" &&
             m !== "apple" &&
             (m !== "workflow-review" ||
@@ -1004,7 +1078,7 @@ export function Dialog({
                         ? t("接続を解除", "Disconnect", "断开连接")
                         : m === "github"
                           ? t("確認して送信", "Confirm and send", "确认发送")
-                          : m === "save"
+                          : m === "save" || m === "actions-mapping"
                             ? t("保存", "Save", "保存")
                             : titles[m]}
               </button>
