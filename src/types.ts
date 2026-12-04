@@ -15,7 +15,20 @@ export type ActionsMapping = {
   workflow: string;
   job: string;
 };
+type RotationPlan = { next: string; rotated: string; reviewed: string; contact: string };
+export type ScheduledRotation = {
+  scope: Scope;
+  def: Def;
+  source: string;
+  source_id: number;
+  projects: number[];
+  next: string;
+  days: number;
+  expires: string | null;
+};
 export type Row = {
+  rotation?: RotationPlan | null;
+  recoveryGuide?: "play-upload" | "apple-api" | "apple-certificate" | null;
   def: Def;
   present: boolean;
   truncated?: boolean;
@@ -46,7 +59,16 @@ export type Row = {
   } | null;
   evidence: string | null;
 };
-export type Project = { id: number; name: string; targets: string[]; development_directory?: string };
+export type ReadinessPolicy = {
+  mac_signing: string;
+  notarization: string;
+  windows_signing: string;
+  updater: string;
+  gpg: string;
+  required: string[];
+  optional: string[];
+};
+export type Project = { id: number; name: string; targets: string[]; development_directory?: string; readiness?: Record<string, ReadinessPolicy> };
 export type Audit = { at: string; action: string; env: string; key: string };
 type Grants = Record<
   | "secrets"
@@ -95,6 +117,12 @@ export type ReadinessChannel = {
   }[];
 };
 export type Sheet = {
+  reminders?: {
+    enabled: boolean;
+    days: number;
+    environments: string[];
+  };
+  rotationSchedule?: ScheduledRotation[];
   readinessOverview?: { as_of: string; channels: ReadinessChannel[] };
   expiryOverview?: { as_of: string; items: ExpiryItem[] };
   appleReport?: {
@@ -200,4 +228,5 @@ export type WorkProps = {
   select: (s: Scope, k: string) => void;
   toggle: () => void;
   openPreferences: () => void;
+  editReadiness: (scope: Scope) => void;
 };

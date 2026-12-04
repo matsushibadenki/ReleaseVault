@@ -115,6 +115,30 @@ export function errorText(code: string, t: T) {
         "The public key has changed. Remove and verify the affected platform again.",
         "验证后公钥已更改。请移除并重新验证对应平台。",
       );
+    case "readiness-policy":
+      return t(
+        "この配布先で有効な項目と方式を指定してください。",
+        "Choose items and methods supported by this distribution target.",
+        "请选择此分发渠道支持的项目和方式。",
+      );
+    case "reminder-settings":
+      return t(
+        "通知する日数は1〜90日で指定し、対象環境を1つ以上選んでください。",
+        "Choose 1–90 days and at least one environment.",
+        "请选择 1–90 天及至少一个目标环境。",
+      );
+    case "reminder-notification":
+      return t(
+        "OSの通知にリクエストできませんでした。システムの通知設定を確認してください。",
+        "Could not request the notification. Check your system notification settings.",
+        "无法请求系统通知，请检查系统通知设置。",
+      );
+    case "rotation-future":
+      return t(
+        "最終更新日・最終確認日には今日以前の日付を指定してください。",
+        "Last rotation and review dates must be today or earlier.",
+        "上次轮换及确认日期必须为今天或更早。",
+      );
     case "actions-templates-empty":
       return t(
         "この登録先に保存済みのActions対応設定がありません。",

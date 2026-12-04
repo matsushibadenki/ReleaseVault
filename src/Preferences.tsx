@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, FolderClosed, KeyRound, LockKeyhole, Settings, Rows3 } from "lucide-react";
+import { Bell, ClipboardCheck, Archive, FolderClosed, KeyRound, LockKeyhole, Settings, Rows3 } from "lucide-react";
 import { Language } from "./controls";
 import type { Lang } from "./guide";
 import type { Scope, Snapshot, T } from "./types";
@@ -70,6 +70,12 @@ export function Preferences({
                 <button disabled={busy} onClick={() => show("edit-project")}>
                   <FolderClosed size={16} />
                   {t("プロジェクト設定を開く", "Open project settings", "打开项目设置")}
+                </button>
+                <button disabled={busy} onClick={() => show("readiness-settings")}>
+                  <ClipboardCheck size={16} />{t("現在の配布先のチェック設定", "Checklist settings for current target", "当前渠道的检查清单设置")}
+                </button>
+                <button disabled={busy} onClick={() => show("reminder-settings")}>
+                  <Bell size={16} />{t("期限と更新予定の通知", "Expiry and rotation reminders", "到期和轮换提醒")}
                 </button>
                 <button disabled={busy} onClick={() => show("backup")}>
                   <Archive size={16} />{t("バックアップ", "Backup", "备份")}

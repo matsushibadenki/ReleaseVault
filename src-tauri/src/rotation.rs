@@ -51,7 +51,7 @@ impl Guide {
 
     pub fn url(self, portal: bool) -> &'static str {
         match (self, portal) {
-            (Self::PlayUpload, false) => "https://support.google.com/googleplay/android-developer/answer/9842756#reset",
+            (Self::PlayUpload, false) => "https://support.google.com/googleplay/android-developer/answer/9842756",
             (Self::PlayUpload, true) => "https://play.google.com/console/",
             (Self::AppleApi, false) => "https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/",
             (Self::AppleApi, true) => "https://appstoreconnect.apple.com/access/integrations/api",

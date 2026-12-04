@@ -12,6 +12,7 @@ mod model;
 mod publishing;
 mod readiness;
 mod remote_artifact;
+mod reminders;
 mod rotation;
 mod sharing;
 mod vault;
@@ -27,6 +28,7 @@ use std::{
     sync::Mutex,
 };
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 use vault::{Vault, R};
 use zeroize::Zeroizing;
 
@@ -74,7 +76,7 @@ async fn snapshot(app: tauri::AppHandle, state: State<'_, Shared>) -> R<Value> {
     }).collect::<R<Vec<_>>>()?;
     let today = chrono::Local::now().date_naive();
     Ok(
-        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,today),"readinessOverview":readiness::overview(d,today),"rotationSchedule":rotation::schedule(d,&w.scope,today),"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
+        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,today),"readinessOverview":readiness::overview(d,today),"rotationSchedule":rotation::schedule(d,&w.scope,today),"reminders":d.reminders,"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
     )
 }
 #[tauri::command]
@@ -199,6 +201,16 @@ struct Input {
     rotation_rotated: String,
     rotation_reviewed: String,
     rotation_contact: String,
+    reminder_enabled: String,
+    reminder_days: String,
+    reminder_envs: Vec<String>,
+    readiness_mac_signing: readiness::MacSigning,
+    readiness_notarization: readiness::Notarization,
+    readiness_windows_signing: readiness::WindowsSigning,
+    readiness_updater: readiness::Switch,
+    readiness_gpg: readiness::Switch,
+    readiness_required: std::collections::BTreeSet<String>,
+    readiness_optional: std::collections::BTreeSet<String>,
     password: String,
     repo: String,
     actions_name: String,
@@ -581,6 +593,39 @@ async fn perform(
                 }))
             })?,
             "actions-mapping-clear" => v.change(|d, _| d.set_actions_mapping(&scope, k, None))?,
+            "readiness-settings" => v.change(|d, _| {
+                d.set_readiness_policy(&scope, readiness::Policy {
+                    mac_signing: input.readiness_mac_signing,
+                    notarization: input.readiness_notarization,
+                    windows_signing: input.readiness_windows_signing,
+                    updater: input.readiness_updater,
+                    gpg: input.readiness_gpg,
+                    required: input.readiness_required,
+                    optional: input.readiness_optional,
+                })
+            })?,
+            "reminder-settings" => {
+                let settings = reminders::Settings {
+                    enabled: input.reminder_enabled == "on",
+                    days: input.reminder_days.parse().map_err(|_| "reminder-settings")?,
+                    environments: input.reminder_envs,
+                    language: input.language,
+                };
+                settings.validate()?;
+                v.change(|d, _| {
+                    d.reminders = settings;
+                    d.event(&scope, "", "reminder-settings");
+                    Ok(())
+                })?;
+            }
+            "reminder-test" => {
+                app.notification()
+                    .builder()
+                    .title("ReleaseVault")
+                    .body(reminders::test_body(&input.language))
+                    .show()
+                    .map_err(|_| "reminder-notification")?;
+            }
             "rotation" => v.change(|d, _| {
                 d.set_rotation_plan(
                     &scope,
@@ -1070,8 +1115,35 @@ async fn open_preferences(app: tauri::AppHandle) -> R<()> {
     Ok(())
 }
 
+fn check_reminders(app: &tauri::AppHandle, workspace: &mut Workspace) -> R<()> {
+    workspace.vault.expire();
+    let Some(session) = workspace.vault.session.as_ref() else {
+        return Ok(());
+    };
+    let batch = reminders::collect(&session.doc, &workspace.scope, chrono::Local::now().date_naive());
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let body = batch.body(&session.doc.reminders.language);
+    // Reserve this batch in the encrypted vault before posting to the OS.
+    let previous = session.doc.reminder_receipts.clone();
+    workspace.vault.change_in_background(|d, _| {
+        batch.record(d);
+        Ok(())
+    })?;
+    if app.notification().builder().title("ReleaseVault").body(body).show().is_err() {
+        workspace.vault.change_in_background(|d, _| {
+            d.reminder_receipts = previous;
+            Ok(())
+        })?;
+        return Err("reminder-notification".into());
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let mut args = std::env::args_os().skip(1);
             let mut dir = app.path().app_data_dir()?;
@@ -1099,6 +1171,7 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 let state = poll.state::<Shared>();
                 if let Ok(mut w) = state.try_lock() {
+                    let _ = check_reminders(&poll, &mut w);
                     if w.vault.refresh_due().unwrap_or(false) {
                         notify(&poll)
                     }

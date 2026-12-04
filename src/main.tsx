@@ -168,8 +168,10 @@ function App() {
           show("release");
         else if (op === "app-refresh" || op === "app-permission")
           show("app-permission");
-        else if (op !== "app-settings" && !op.startsWith("actions-")) show("");
-        if (op === "actions-templates-export") {
+        else if (op !== "app-settings" && !op.startsWith("actions-") && !op.startsWith("recovery-") && op !== "reminder-test") show("");
+        if (op === "reminder-test") {
+          notice(t("OSに通知をリクエストしました。", "Requested a system notification.", "已请求系统通知。"));
+        } else if (op === "actions-templates-export") {
           notice(t("テンプレートを書き出しました。", "Template exported.", "模板已导出。"));
         } else if (op === "reveal") {
           reveal(String(v));
@@ -279,6 +281,12 @@ function App() {
               revealed,
             }}
             select={(scope, key) => run(() => invoke("select", { scope, key }))}
+            editReadiness={(scope) =>
+              run(
+                () => invoke("select", { scope, key: "" }),
+                () => show("readiness-settings"),
+              )
+            }
             openPreferences={() => run(() => invoke("open_preferences"))}
             toggle={() =>
               run(() => invoke("float_panel", { floating: !snap.floating }))

@@ -1,3 +1,4 @@
+import { RotationSchedule } from "./RotationSchedule";
 import React from "react";
 import { ExpiryOverview } from "./ExpiryOverview";
 import { ReadinessOverview } from "./ReadinessOverview";
@@ -66,6 +67,8 @@ export function Workspace(p: WorkProps) {
     [nav, setNav] = useState(false),
     [narrowDetail, detail] = useState(false),
     [keys, showKeys] = useState(true);
+  const [expiryMode, setExpiryMode] = useState<"expiry" | "rotation">("expiry");
+  const rotationDue = s.rotationSchedule?.filter((item) => item.days <= 30).length ?? 0;
   const selectedRow = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
     if (view === "sheet" && s.selected) {
@@ -377,11 +380,24 @@ export function Workspace(p: WorkProps) {
               />
             </div>
           )}
+          {view === "expiry" && (
+            <div className="expiry-tabs rotation-tabs" role="group" aria-label={t("表示する日付", "Date view", "日期视图")}>
+              <button type="button" aria-pressed={expiryMode === "expiry"} onClick={() => setExpiryMode("expiry")}>
+                {t("有効期限", "Expiry dates", "到期日期")}
+              </button>
+              <button type="button" aria-pressed={expiryMode === "rotation"} onClick={() => setExpiryMode("rotation")}>
+                {t("更新予定", "Rotation schedule", "轮换计划")}
+                {rotationDue > 0 && <b className="badge expiry-soon">{rotationDue}</b>}
+              </button>
+            </div>
+          )}
         </header>
         {view === "readiness" ? (
-          <ReadinessOverview snap={s} t={t} open={openFromOverview} />
+          <ReadinessOverview snap={s} t={t} open={openFromOverview} edit={p.editReadiness} />
         ) : view === "expiry" ? (
-          <ExpiryOverview snap={s} t={t} open={(item) => openFromOverview(item.scope, item.def.key)} />
+          expiryMode === "rotation"
+            ? <RotationSchedule snap={s} t={t} open={openFromOverview} />
+            : <ExpiryOverview snap={s} t={t} open={(item) => openFromOverview(item.scope, item.def.key)} />
         ) : view === "sheet" ? (
           <>
             <div className="toolbar">
@@ -604,6 +620,9 @@ function eventName(a: string, t: T) {
   return (
     (
       {
+        "readiness-settings": t("配布チェック設定を保存", "Saved release checklist settings", "已保存发布检查清单设置"),
+        "reminder-settings": t("通知設定を保存", "Saved reminder settings", "已保存提醒设置"),
+        rotation: t("更新計画を保存", "Saved rotation plan", "已保存轮换计划"),
         "apple-fetch": t(
           "Appleから期限を取得",
           "Fetched Apple expiry dates",

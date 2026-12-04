@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUpRight, ChevronRight, Info } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Info, Settings2 } from "lucide-react";
 import { credentialName, targets } from "./guide";
 import type { ReadinessChannel, ReadinessIssue, Scope, Sheet, T } from "./types";
 
@@ -19,10 +19,12 @@ export function ReadinessOverview({
   snap,
   t,
   open,
+  edit,
 }: {
   snap: Sheet;
   t: T;
   open: (scope: Scope, field?: string) => void;
+  edit: (scope: Scope) => void;
 }) {
   const [environment, setEnvironment] = useState(snap.scope.env);
   const [project, setProject] = useState("");
@@ -117,9 +119,14 @@ export function ReadinessOverview({
                       <> · {t("記録上の要確認なし", "No recorded issues", "没有已记录的问题")}</>
                     )}
                   </small>
-                  <button type="button" onClick={() => open(scope)}>
-                    <ArrowUpRight size={14} />{t("資格情報シートを開く", "Open credential sheet", "打开凭据表")}
-                  </button>
+                  <div className="btnrow">
+                    <button type="button" onClick={() => edit(scope)}>
+                      <Settings2 size={14} />{t("チェック設定", "Checklist settings", "检查清单设置")}
+                    </button>
+                    <button type="button" onClick={() => open(scope)}>
+                      <ArrowUpRight size={14} />{t("資格情報シートを開く", "Open credential sheet", "打开凭据表")}
+                    </button>
+                  </div>
                 </div>
                 {details.map((item) => (
                   <button className="readiness-item" key={item.key} type="button" onClick={() => open(scope, item.key)}>

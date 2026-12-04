@@ -1,3 +1,5 @@
+import { ReadinessSettings } from "./ReadinessSettings";
+import { RotationPlanFields } from "./RotationPlan";
 import { useState, useEffect, useRef } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { credentialName, targets } from "./guide";
@@ -68,8 +70,9 @@ export function Dialog({
           repo.grants.pull_requests === "write",
       ),
     );
+  const readOnlyRotation = m === "rotation" && !!row?.owner;
   const secret = row?.def.kind === "secret",
-    affected = ["save", "choose-import", "certificate", "key-match"].includes(m)
+    affected = ["save", "choose-import", "certificate", "key-match", "rotation"].includes(m)
       ? (row?.dependents ?? [])
       : [],
     needsPass =
@@ -176,6 +179,9 @@ export function Dialog({
     }) ?? [];
   const selectedRepo = eligible.find((r) => r.name.toLowerCase() === repo.toLowerCase());
   const titles: Record<string, string> = {
+    "readiness-settings": t("配布チェック設定", "Release checklist settings", "发布检查清单设置"),
+    "reminder-settings": t("期限と更新予定の通知", "Expiry and rotation reminders", "到期和轮换提醒"),
+    rotation: t("更新計画と復旧", "Rotation and recovery", "轮换和恢复"),
     "actions-mapping": t("Actionsの対応先を編集", "Edit Actions mapping", "编辑 Actions 映射"),
     "actions-mappings": t("Actionsの対応表", "Actions mappings", "Actions 映射表"),
     "app-inspect": t(
@@ -271,17 +277,27 @@ export function Dialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (["actions", "release", "apple", "actions-mappings"].includes(m)) return;
+          if (readOnlyRotation || ["actions", "release", "apple", "actions-mappings"].includes(m)) return;
           const f = e.currentTarget;
-          const values = Object.fromEntries(new FormData(f)) as Record<
+          const formData = new FormData(f);
+          const values = Object.fromEntries(formData) as Record<
             string,
             string
           >;
+          const policy = m === "readiness-settings"
+            ? Object.entries(values).filter(([key]) => key.startsWith("readiness_item_"))
+            : [];
+          for (const [key] of policy) delete values[key];
           if (isProject && !picked.length) return;
           if (m === "workflow" && !workflowTargets.length) return;
           submit({
             ...values,
             affected: affected.map(String),
+            ...(m === "readiness-settings" ? {
+              readiness_required: policy.filter(([, mode]) => mode === "required").map(([key]) => key.slice("readiness_item_".length)),
+              readiness_optional: policy.filter(([, mode]) => mode === "optional").map(([key]) => key.slice("readiness_item_".length)),
+            } : {}),
+            ...(m === "reminder-settings" ? { reminder_envs: formData.getAll("reminder_envs").map(String) } : {}),
             ...(isProject ? { targets: picked } : {}),
             ...(m === "workflow" ? { targets: workflowTargets, repo: workflowRepo.trim() } : {}),
           });
@@ -308,6 +324,8 @@ export function Dialog({
           "actions",
           "actions-mappings",
           "actions-mapping",
+          "reminder-settings",
+          "readiness-settings",
           "release",
           "workflow",
           "workflow-review",
@@ -787,6 +805,42 @@ export function Dialog({
             )}
           </p>
         )}
+        {m === "readiness-settings" && <ReadinessSettings {...{ snap, t, busy }} />}
+        {m === "reminder-settings" && (
+          <>
+            <label className="reminder-toggle">
+              <input type="checkbox" name="reminder_enabled" defaultChecked={snap.reminders?.enabled ?? false} />
+              {t("OS通知を有効にする", "Enable system notifications", "启用系统通知")}
+            </label>
+            <label>
+              {t("何日前から通知するか", "Notify this many days ahead", "提前多少天通知")}
+              <input name="reminder_days" type="number" min={1} max={90} defaultValue={snap.reminders?.days ?? 30} required />
+            </label>
+            <fieldset>
+              <legend>{t("対象環境", "Environments", "目标环境")}</legend>
+              <div className="checks">
+                {["Development", "Staging", "Production"].map((env) => (
+                  <label key={env}>
+                    <input type="checkbox" name="reminder_envs" value={env}
+                      defaultChecked={(snap.reminders?.environments ?? ["Production"]).includes(env)} />
+                    {env}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <small>{t(
+              "アプリの起動中かつVaultのロック解除中に確認します。通知には件数だけを表示します。",
+              "Checked while the app is running and the vault is unlocked. Notifications show counts only.",
+              "仅在应用运行且保险库已解锁时检查。通知仅显示数量。",
+            )}</small>
+            <button type="button" disabled={busy} onClick={() => action("reminder-test", {})}>
+              {t("テスト通知", "Test notification", "测试通知")}
+            </button>
+          </>
+        )}
+        {m === "rotation" && row && (
+          <RotationPlanFields {...{ row, snap, t, busy, action }} />
+        )}
         {m === "actions-mappings" && (
           <>
             <small>{existing.name} · {targets[snap.scope.target]} · {snap.scope.env}</small>
@@ -1044,11 +1098,11 @@ export function Dialog({
             m === "release" ||
             m === "workflow-review" ||
             m === "actions-mappings" ||
-            m === "apple"
+            m === "apple" || readOnlyRotation
               ? t("閉じる", "Close", "关闭")
               : t("キャンセル", "Cancel", "取消")}
           </button>
-          {m !== "actions-mappings" && m !== "actions" &&
+          {!readOnlyRotation && m !== "actions-mappings" && m !== "actions" &&
             m !== "release" &&
             m !== "apple" &&
             (m !== "workflow-review" ||
@@ -1078,7 +1132,7 @@ export function Dialog({
                         ? t("接続を解除", "Disconnect", "断开连接")
                         : m === "github"
                           ? t("確認して送信", "Confirm and send", "确认发送")
-                          : m === "save" || m === "actions-mapping"
+                          : m === "save" || m === "actions-mapping" || m === "rotation" || m === "reminder-settings" || m === "readiness-settings"
                             ? t("保存", "Save", "保存")
                             : titles[m]}
               </button>

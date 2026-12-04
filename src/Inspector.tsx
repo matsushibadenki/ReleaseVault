@@ -20,6 +20,7 @@ import {
   Link2,
   Unlink,
   Package,
+  CalendarClock,
 } from "lucide-react";
 import { credentialSet } from "./credentialSets";
 import references from "../resources/sources.json";
@@ -188,6 +189,11 @@ export function Inspector(p: WorkProps & { row: Row; back?: () => void }) {
             {t("有効期限", "Expires", "到期")} · {r.expires}
           </small>
         )}
+        <button className="link" onClick={() => show("rotation")}>
+          <CalendarClock size={14} />
+          {t("更新計画と復旧", "Rotation and recovery", "轮换和恢复")}
+          {r.rotation?.next && <time dateTime={r.rotation.next}>{r.rotation.next}</time>}
+        </button>
         {r.appleCheck && (
           <small>
             {t(

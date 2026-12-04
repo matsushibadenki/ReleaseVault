@@ -1,164 +1,184 @@
 # ReleaseVault
 
-Tauri 2 / Rust / React / TypeScript のローカル署名情報管理アプリ。Android、iOS、iPadOS、Windows、macOS、Linuxの**配布先**を選ぶと、対応する項目のシートを表示します。macOSのGitHub配布とMac App Store、AndroidのPlayアップロード鍵と直接配布鍵、Windows StoreのMSIXとEXE/MSIを区別します。収録項目は候補で、すべてが必須という意味ではありません。
+ReleaseVault is a local vault for application signing and release credentials, built with Tauri 2, Rust, React, and TypeScript. Select a distribution target to see the credentials relevant to Android, iOS, iPadOS, Windows, macOS, or Linux. For example, the app distinguishes macOS GitHub Releases from the Mac App Store, Play upload keys from direct Android signing keys, and MSIX from EXE/MSI submissions to the Microsoft Store. The sheet includes optional and conditional items as well as required ones.
 
-## スクリーンショット
+## Screenshots
 
-![ReleaseVaultの資格情報シート。左にプロジェクトと配布先、中央に項目と状態、右に選択した項目の詳細。](docs/images/releasevault-sheet.png)
+![ReleaseVault credential sheet showing projects and distribution targets on the left, credential groups and status in the center, and the selected credential's details on the right.](docs/images/releasevault-sheet.png)
 
-画面はデモデータで撮影しています。
+![ReleaseVault release readiness overview showing missing requirements, expired credentials, and upcoming expirations by project and distribution target.](docs/images/releasevault-readiness.png)
 
-## 起動
+Both screenshots use demo data.
 
-今回のmacOS Apple Silicon用ビルドは `target/release/bundle/macos/ReleaseVault.app`。初回に12文字以上のマスターパスワードを設定します。本番配布用のDeveloper ID署名・公証は行っていません。
+## Getting started
 
-macOSの実行対象は10.15以降です。Macの認証を使う場合はSecure Enclave対応機が必要です。macOS版のビルドにはXcodeのSwiftコンパイラ、証明書処理用のOpenSSLビルドにはPerlとCツールチェーンが必要です。
+On first launch, create a master password of at least 12 characters. A local macOS build is not signed with Developer ID or notarized for distribution.
 
-開発にはNode.js 22.12以降、npm、Rust stableおよび[TauriのOS別前提条件](https://v2.tauri.app/start/prerequisites/)が必要です。
+The minimum macOS version is 10.15. Mac authentication requires a Mac with Secure Enclave. Building on macOS requires the Xcode Swift compiler. The OpenSSL build used for certificate processing also requires Perl and a C toolchain.
+
+For development, use Node.js 22.12 or later, npm, stable Rust, and the prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 npm ci
 npm run tauri -- dev
 ```
 
-`npm run dev` 単独ではWebView用の配信サーバーのみ起動し、保管庫は利用できません。ビルドするには `npm run tauri -- build`。通常の出力先は `src-tauri/target/release/bundle/`（CARGO_TARGET_DIR指定時はその下のrelease/bundle/）。
+`npm run dev` serves the frontend on its own. Use the Tauri command above to access the vault. To build the desktop app, run `npm run tauri -- build`. Bundles normally appear under `src-tauri/target/release/bundle/`, or under `release/bundle/` inside your configured `CARGO_TARGET_DIR`.
 
-## 操作
+## Using ReleaseVault
 
-1. サイドバーの「＋」からプロジェクトと配布先を追加します。「プロジェクト設定」で編集できます。配布先を外しても値を消さず、戻すと再表示されます。
-2. 配布先とDevelopment / Staging / Productionを選択。行をクリックすると取得手順と公式リンクを表示します。番号は作業の順序で、外部サービスの画面操作を代行するものではありません。
-3. 値を入力するか、ファイルをネイティブダイアログから読み込みます。テキストとBase64を選択できます。秘密値は通常の一覧取得には含まれません。目のアイコンで再認証すると15秒だけ表示します。
-4. 状態・名前・キー名で絞り込み、項目名の見出しで並べ替え。⌘/CtrlクリックまたはShiftクリックで複数選択し、⌘/Ctrl+Cで名前・キー名・状態をコピーできます。取得ガイドは右上のボタンで別ウインドウに分離できます。
-5. X.509証明書（DER/PEM）を選ぶとSubject・シリアル番号・期限を関連付けます。30日以内と期限切れを区別します。関連付けは証明書と秘密鍵の一致保証ではありません。
+1. Use **+** in the sidebar to add a project and select its distribution targets. Update them in **Settings → General → Open project settings**. Removing a target hides its entries. Adding the target again makes its saved entries visible.
+2. Select a target and a vault environment: Development, Staging, or Production. Select an item to see its acquisition steps and official links.
+3. Enter a value or import a file using the system dialog. The import supports text and Base64. Use the eye icon and reauthenticate to reveal a secret for 15 seconds.
+4. Filter by status, name, or key. Use the **Credential** column to sort. Select multiple items with Command/Ctrl-click or Shift-click, then press Command/Ctrl+C to copy names, keys, and statuses. The button in the inspector header opens the details in a separate window.
+5. Associate an X.509 certificate in DER or PEM format to record its subject, serial number, and expiry. To confirm that a certificate corresponds to a stored private key, use the separate key matching action.
 
-### 配布の準備状況
+### Release readiness
 
-サイドバーの「配布の準備状況」に、プロジェクト・配布先・環境ごとの件数を表示します。現在の環境を初期表示し、全環境への切り替えや「要確認のみ」で絞り込めます。「必須の未登録」「期限切れ」「期限間近（当日から30日以内）」と、Apple APIで無効と確認した項目を区別します。行を展開すると、対象項目、期限、保存したActions上の名前を確認し、その資格情報へ移動できます。
+Select **Release readiness** in the sidebar to see counts by project, distribution target, and vault environment. The view starts in the current environment. Use the filters to switch to all environments or show only targets that need review. It counts missing requirements, expired items, items due within 30 days including today, and items Apple reported as invalid. Expand a target to see its items, dates, and saved Actions names. Select an item to open its credential.
 
-必須の未登録は、ReleaseVaultで管理する標準項目を基準に集計します。Appleの署名・公証は記録のある方式を優先し、Androidでは対象配布先のKeystoreを確認します。Updater、WindowsのPFX／Azure、LinuxのGPGは、対応する値やActions設定の登録が始まったときに必要な組み合わせを追加します。任意項目も期限が記録されていれば確認対象です。件数はVault内の記録に基づき、CIやストア上の登録・署名成功は別途確認します。
+The default checks reflect ReleaseVault's credential catalog. For Apple, they consider the signing and notarization methods already recorded. For Android, they check the keystore relevant to the selected distribution target. Updater, Windows PFX/Azure, and Linux GPG requirements are inferred when related values or Actions mappings are present. The view also tracks recorded dates on optional items. Use your CI and store consoles to verify remote configuration and signing results.
 
-### 期限の一覧
+Expand a target and choose **Checklist settings** to specify its signing method, notarization, updater, or GPG configuration where supported. Set individual items to **Default**, **Required**, or **Optional**. For example, require the Google Play SHA-256 fingerprint for one project. The settings apply to all vault environments for that project and target. Expiry warnings apply to optional items with a recorded due date as well.
 
-サイドバーの「期限の一覧」で、全プロジェクト・Development / Staging / Productionの保存済み情報を横断して確認します。無効・期限切れ・30日以内・Apple API未照合・期限未設定の順で表示し、状態・プロジェクト・環境・名前で絞り込めます。対象は証明書・キーストアと、有効期限を設定した項目です。Apple API未照合は、対応する証明書・プロファイルにAPI照合の記録がない場合を示します。
+Select **Restore defaults** and save to return to automatic checks. Checklist settings affect readiness counts. Manage credential values and workflow configuration in their respective screens.
 
-同じ値を複数の配布先やプロジェクトで参照している場合は1件にまとめ、共有先を表示します。項目を押すと、選択できる共有元の配布先へ移動し、対応する資格情報を開きます。配布先から外した情報は、参照先から確認できる場合を除いて一覧の対象外です。基準日は端末のローカル日付です。APIの状態は表示した最終照合日時時点の記録です。
+### Expiry overview
 
-### Apple IDで認証する場合
+**Expiry overview** lists saved items across projects and Development, Staging, and Production. It prioritizes invalid, expired, due within 30 days, unchecked by the Apple API, and undated items. Filter by status, project, environment, or name. The overview tracks certificates, keystores, and entries with an expiry date. **Apple API unchecked** indicates that an applicable certificate or profile lacks a record of API matching.
 
-Appleの配布先で「Apple Account認証」セットを開きます。`APPLE_ID` はサインイン用メールアドレス、`APPLE_ACCOUNT_PASSWORD` は普段Apple Accountにサインインするときのパスワード、`APPLE_PASSWORD` は公証やアップロードに使うアプリ用パスワードです。3項目とも暗号化して保管します。GitHub Actionsに登録できるのは、このうちメールアドレスとアプリ用パスワードです。[Appleの発行手順](https://support.apple.com/102654)
+Shared entries appear once with their affected projects. Selecting one opens its credential, using the source project when available. Entries for removed targets appear only if an active reference still uses them. The overview uses the device's local date and shows Apple API status as of the last recorded check.
 
-macOS向けに書き出すビルド用ActionsでApple IDによる公証を行う場合は、Team IDを `APPLE_TEAM_ID` のVariableに登録します。App Store Connectの.p8を設定した場合はAPIキー方式を使用します。
+### Rotation and recovery
 
-### Apple APIで有効期限を取得する
+Select a credential and open **Rotation and recovery** to record the next rotation date, last rotation date, last review date, and owner or team. These dates are separate from expiry and Apple API matching dates. You can plan a rotation before adding the credential. Replacing its value preserves the plan. Edit a shared plan in its source project. Clear the plan fields and save to remove the plan.
 
-Appleの配布先で、同じプロジェクト・環境にApp Store ConnectのチームAPIキーのIssuer ID、Key ID、APIキー（.p8）を保存します。サイドバーの「Appleの有効期限」で「Appleから期限を取得」を押すと、チームの証明書とプロビジョニングプロファイルを読み取ります。短期のES256トークンを発行し、証明書・プロファイルのGETだけに用途を限定します。[Appleのトークン仕様](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests)
+Open **Expiry overview → Rotation schedule** to see overdue rotations and those due within 30 days, including today. Select a row to open its credential.
 
-種類とApple側の項目、期限を反映する保存済み項目を選び、「照合して期限を反映」を押します。証明書はSHA-256指紋で照合します。.p12には保存済みの書き出しパスワードを使います。秘密鍵だけを保存している場合は、先に「証明書と秘密鍵を照合」で指紋を関連付けてください。プロファイルは保存したBase64ファイルとAppleから取得した内容を照合します。一致した項目に期限・確認日時を記録し、無効なプロファイルは「無効」と表示します。
+The recovery guides cover Google Play upload keys, App Store Connect API keys, and Apple signing certificates. They list affected targets, CI destinations in the current project, and links to the applicable official instructions and management pages. Perform revocation, reissuance, reset requests, and CI registration in the respective services. [Google Play upload keys](https://support.google.com/googleplay/android-developer/answer/9842756) · [App Store Connect API keys](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) · [Apple certificate revocation](https://developer.apple.com/help/account/reference/revoking-privileges/)
 
-共有元の項目を更新する場合は、共有先を確認して再認証します。参照先の項目は共有元で更新します。取得が失敗した場合は前回の一覧を保ち、APIキーを変更した場合は再取得を求めます。画面で「取得を中止」「ロックして中止」も選べます。一覧に出ない証明書の失効判断や、更新・失効操作は行いません。APIキーには証明書・プロファイルを参照できる権限が必要です。取得結果と期限の関連付けは暗号化して保管します。
+### Expiry and rotation reminders
 
-### 証明書と秘密鍵の照合
+Use **Settings → General → Expiry and rotation reminders** to enable OS notifications, choose a lead time from 1 to 90 days, and select the vault environments to monitor. Reminders are off by default. **Test notification** requests a sample so you can check your OS settings.
 
-秘密鍵を保存した行で「証明書と秘密鍵を照合」を押し、鍵ファイルにパスワードがある場合は入力して、照合する公開証明書（.cer / .der / .pem / .crt）を選びます。.p12 / .pfx はBase64、PEM秘密鍵はテキスト、DER秘密鍵はBase64で読み込みます。Rustが両者の公開鍵を比較し、成功時に証明書のSHA-256指紋・Subject・シリアル番号・期限を記録します。「一致」は選択した証明書との鍵の対応を示します。失効や発行元の信頼性は別途確認してください。
+ReleaseVault checks approximately once a minute while it is running and the vault is unlocked. It groups reminders and sends at most one notification per item and date before or on the due date, and one after it becomes overdue. OS notifications contain only counts. Use **Expiry overview** for the item details. On Windows, check notifications in the installed app. [Tauri notification plugin](https://v2.tauri.app/plugin/notification/)
 
-### プロジェクト間の共有
+### Apple Account authentication
 
-受け取り側で同じ環境の未登録項目を選び、「他のプロジェクトから参照」で共有元を指定して再認証します。同じキー名・種類の保存済み項目が候補になります。Updaterの鍵と設定は各アプリで独立して管理します。
+For Apple targets, open **Apple Account authentication**. `APPLE_ID` is the sign-in email address. `APPLE_ACCOUNT_PASSWORD` is the usual Apple Account password. `APPLE_PASSWORD` is the app-specific password used for notarization or uploads. ReleaseVault encrypts all three. The sign-in email and app-specific password can be registered with GitHub Actions. [Create an app-specific password](https://support.apple.com/102654)
 
-編集は共有元で行います。変更前に影響を受けるプロジェクトを確認して再認証すると、参照先にも新しい値が反映されます。値を差し替えた後のGitHub登録は、各登録先を確認して再送信してください。共有をやめるには受け取り側で「参照を解除」を選びます。
+For Apple Account notarization with a generated macOS workflow, register the Team ID as the `APPLE_TEAM_ID` GitHub Variable. The workflow uses API key authentication when the App Store Connect `.p8` value is configured.
 
-### Macの認証で解除
+### Apple API expiry lookup
 
-対応するMacで保管庫を開き、サイドバーの「Macの認証設定」から有効にします。初回はマスターパスワードを入力し、macOSの本人確認を完了してください。次回からロック画面に「Macの認証で解除」が表示されます。同じ設定から無効化できます。
+For an Apple target, save the App Store Connect team key's Issuer ID, Key ID, and `.p8` file in the same project and vault environment. Open the Apple expiry tool in the sidebar and select **Fetch expiry dates from Apple** to read the team's certificates and provisioning profiles. ReleaseVault issues a short-lived ES256 token scoped to GET requests for those resources. [Apple's token specification](https://developer.apple.com/documentation/appstoreconnectapi/generating-tokens-for-api-requests)
 
-解除用の記録はこの端末のSecure Enclaveに結び付きます。別端末への復元と、秘密値の一時表示・GitHubへの送信などの再認証にはマスターパスワードを使います。
+Select the resource type, the Apple resource, and the stored credential, then choose **Match and update expiry**. Certificates are matched by SHA-256 fingerprint. A `.p12` file uses its saved export password. If you only stored the private key, match it against its certificate first. A provisioning profile is matched against the stored Base64 file. A match records the expiry and check time. Invalid profiles show as **Invalid**.
 
-### パスキーで解除（macOS 15以降）
+For a shared credential, confirm the affected projects and reauthenticate before updating it in its source project. ReleaseVault retains the last successful list if fetching fails and asks you to fetch again when the API key changes. You can cancel the fetch or lock the vault and cancel. Absence from the list is insufficient to conclude that a certificate was revoked. The API key needs permission to read certificates and profiles. Lookup results and matches are stored encrypted.
 
-Associated Domainsを設定した署名済みビルドで、サイドバーの「パスキー設定」を選びます。マスターパスワードを入力し、macOSでパスキーを作成した後、同じパスキーで本人確認すると登録が完了します。次回から「パスキーで解除」を選択できます。PRFに対応したパスキープロバイダが必要です。復元先ではマスターパスワードで保管庫を開き、改めて登録します。「パスキー設定」から解除を無効にしても、プロバイダ側のパスキーは自動削除されません。
+### Match a certificate to a private key
 
-配布担当者向け：Apple DeveloperでこのアプリのApp IDにAssociated Domainsを有効化し、該当するmacOSプロビジョニングプロファイルと署名IDを用意します。以下をリポジトリ直下で実行すると、配布用設定と公開用の関連付けファイルを生成できます。
+Select a stored private key and choose **Match certificate to private key**. Enter its password if applicable, then select the public certificate in `.cer`, `.der`, `.pem`, or `.crt` format. Import `.p12` and `.pfx` files as Base64, PEM private keys as text, and DER private keys as Base64. Rust compares the public keys and records the certificate's SHA-256 fingerprint, subject, serial number, and expiry when they match. Check revocation and issuer trust separately.
+
+### Share credentials between projects
+
+Select an empty item in the receiving project and environment, then choose **Link an existing credential** and reauthenticate. Candidates must have the same key and credential type in that environment. Updater keys and configuration remain per application.
+
+Edit shared values in the source project. Review the affected projects and reauthenticate to apply changes to linked entries. After replacing a value, review and resend it to its GitHub destinations as appropriate. To stop sharing, choose **Unlink credential** in the receiving project.
+
+### Unlock with Mac authentication
+
+On a supported Mac, unlock the vault and enable **Mac authentication** under **Settings → General**. Enter your master password and complete the macOS authentication prompt during enrollment. Use **Unlock with Mac authentication** on subsequent launches. The same settings screen lets you disable it.
+
+The unlock record is tied to this device's Secure Enclave. Use the master password to restore a vault on another device or to reauthenticate for sensitive operations such as revealing or sending a secret.
+
+### Unlock with a passkey (macOS 15 or later)
+
+With a signed build configured for Associated Domains, open **Settings → General → Passkey settings**. Enter the master password, create a passkey in macOS, and verify it to finish enrollment. The lock screen then offers **Unlock with a passkey**. The passkey provider must support PRF. After restoring a vault, unlock it with the master password and enroll again. Disabling passkey unlock in ReleaseVault leaves the passkey in its provider.
+
+For distribution, enable Associated Domains on the app's App ID in Apple Developer and prepare the corresponding macOS provisioning profile and signing identity. Run the following from the repository root with your actual host, profile path, and signing identity. [Apple's passkey setup guide](https://developer.apple.com/documentation/authenticationservices/connecting-to-a-service-with-passkeys)
 
 ```sh
-python3 scripts/prepare-passkeys.py <管理下のホスト名> <プロファイルのパス> '<署名ID>'
-npm run tauri -- build --bundles app --config target/passkeys/<管理下のホスト名>/tauri.passkeys.json
+python3 scripts/prepare-passkeys.py example.com "/path/to/profile.provisionprofile" "SIGNING_IDENTITY"
+npm run tauri -- build --bundles app --config target/passkeys/example.com/tauri.passkeys.json
 ```
 
-生成された `.well-known/apple-app-site-association` のみを、指定ホストの同じパスでHTTPS公開します（Content-Type: application/json、リダイレクトなし）。既存の関連付けがある場合はwebcredentials.appsにApp IDを追加します。保管庫や秘密値のアップロードは不要です。設定のない通常ビルドは従来の解除方法を使います。[Appleの設定手順](https://developer.apple.com/documentation/authenticationservices/connecting-to-a-service-with-passkeys)
+Publish the generated `.well-known/apple-app-site-association` at the same path on the specified HTTPS host, with `Content-Type: application/json` and no redirect. If the host already has this file, add the App ID to `webcredentials.apps`. Regular builds without this configuration use the other unlock methods.
 
-### GitHub Appで接続する
+### Connect with a GitHub App
 
-1. GitHubの個人または組織のDeveloper settingsで、自分が管理する非公開のGitHub Appを作成します。Webhookは使いません。Repository permissionsで、対象に応じてSecrets、Variables、Environmentsを許可します。登録する種類にはRead and write、監視だけならReadを選びます。
-2. Appを対象アカウントにインストールし、Only select repositoriesで対象を選びます。App設定でApp IDと秘密鍵ファイル（.pem）を取得します。Installation IDはインストール設定のURL末尾にある数字です。
-3. ReleaseVaultで対象プロジェクトを開き、サイドバーの **GitHub App** に両方のIDとマスターパスワードを入力して.pemを選びます。鍵はRustで読み込み、ローカル保管庫とそのバックアップに暗号化して保存します。秘密鍵はそのAppのほかのインストールに対する認証にも使えるため、自分で管理する専用Appを使用してください。
-4. **GitHub App** を再度開き、リポジトリを選びます。Repository Secrets、Repository Variables、EnvironmentのSecrets・Variablesごとに許可を保存します。新規リポジトリはすべて「許可しない」で開始します。GitHub側の対象や権限を変えたら再取得ボタンを押します。
-5. 項目の「Secretに登録」「Variableに登録」で送信先を選びます。Environment欄が空ならリポジトリ直下、入力した場合はそのEnvironmentが対象です。送信時には対象リポジトリ1件と操作に必要な権限に絞った短期トークンを取得します。SecretはGitHubの対象公開鍵で暗号化して送ります。読み取りだけを許可した場合は、保存済みの行で「照会先を選択」から更新日時を取得し、必要に応じて15分ごとの監視を有効にします。照会と監視には読み取りトークンを使用します。
+1. In your personal or organization developer settings, create a private GitHub App that you control. ReleaseVault uses Secrets, Variables, and Environments permissions as applicable. Grant read and write for registration or read for monitoring. The integration does not require webhooks.
+2. Install the App in the target account and use **Only select repositories**. Obtain the App ID and the private key (`.pem`) in App settings. Find the installation ID at the end of the installation settings URL.
+3. In ReleaseVault, open the project and select **GitHub App**. Enter both IDs and the master password, then choose the `.pem` file. Rust reads the private key and encrypts it in the vault and its backups. Use a dedicated App you control, since its private key can authenticate to its other installations.
+4. Open **GitHub App** again and select a repository. Save separate access rules for repository secrets, repository variables, and Environment secrets and variables. New repositories start with access denied. Refresh the list after changing the installation or permissions on GitHub.
+5. Select **Set secret** or **Set variable** on an item and choose the destination. A blank Environment targets the repository. ReleaseVault requests a short-lived token scoped to the target repository and permission, and encrypts secrets with GitHub's destination public key. With read-only access, use **Choose lookup target** to check the update time and optionally enable 15-minute monitoring.
 
-接続解除は、このプロジェクトの接続鍵・権限設定を削除して監視を停止します。GitHub側のインストールや発行済み秘密鍵の失効はGitHubで管理します。接続中のプロジェクトでは、送信と監視に設定したGitHub Appを使用します。対象はGitHub.comの個人・組織インストールです。[GitHubのインストールトークン](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+Disconnecting removes that project's connection key and access settings from ReleaseVault and stops its monitoring. Manage the installation and key revocation on GitHub. Connected projects use their GitHub App for registration and monitoring. The integration supports personal and organization installations on GitHub.com. [GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
 
-### GitHub CLIで接続する（App未接続のプロジェクト）
+### Connect with GitHub CLI
 
-[GitHub CLI](https://cli.github.com/manual/gh_auth_login)をインストールし、ターミナルで `gh auth login --hostname github.com --web` を実行します。対象リポジトリのSecretsまたはVariablesの書込権限が必要です。
+For a project without a GitHub App connection, install GitHub CLI and run `gh auth login --hostname github.com --web`. You need write access to the corresponding repository secrets or variables. [GitHub CLI sign-in](https://cli.github.com/manual/gh_auth_login)
 
-保存済みの行で登録先のowner/repo・Environment・キー名を確認し、再認証して送信します。Environmentが空ならリポジトリ単位です。Rustが値を標準入力で公式CLIに渡します。[GitHub CLIのSecret登録](https://cli.github.com/manual/gh_secret_set)がクライアント側暗号化を担当します。アプリはGitHubトークンを保存しません。機密型はSecrets、それ以外はVariablesです。送信上限は48 KiB。
+Confirm the destination repository, Environment, and key name on a stored item, then reauthenticate to send it. Leave Environment blank for repository scope. Rust passes the value to the CLI on standard input. GitHub CLI handles client-side encryption for secrets. ReleaseVault relies on the CLI session for authentication. Secret items become GitHub Secrets, and other items become Variables. The send limit is 48 KiB. [GitHub CLI secret registration](https://cli.github.com/manual/gh_secret_set)
 
-成功後の「登録日時を取得」はリモートの存在・更新日時だけを取得します。監視を有効にした項目は、起動・ロック解除中に約15分間隔で再確認します（1分に最大1項目）。GitHubからSecretの値を読み戻したり、保存した値との一致や公開成功を報告したりはしません。
+A timestamp lookup checks remote presence and update time. ReleaseVault rechecks monitored items about every 15 minutes while running and unlocked, at a rate of at most one item per minute. Use CI to verify that the registered values work.
 
-### GitHub Actionsの対応表
+### GitHub Actions mappings
 
-サイドバーの「Actionsの対応表」から、現在の配布先で使う項目を選びます。項目の詳細にある「対応先を編集」からも設定できます。資格情報の値を登録する前に、GitHub上の実際のSecret・Variable名とリポジトリ（`owner/repo`）を指定できます。Environmentを空欄にするとリポジトリ単位です。設定はプロジェクト・Vault環境・項目ごとに保存し、同じ項目を使う配布先で共有します。
+Open **Actions mappings** in the sidebar or **Edit Actions mapping** in an item's details. Specify the actual Secret or Variable name and the repository (`owner/repo`) even before storing a credential. Leave Environment blank for repository scope. Mappings are saved per project, vault environment, and credential, and apply across targets using that credential.
 
-対応先を保存すると、登録と照会でその名前・リポジトリ・Environmentを使用します。保存だけでGitHubの値や権限は変わりません。名前または登録先を変更したときは旧登録先の監視が解除されるので、新しい登録先で再度照会または登録します。未設定の項目は従来どおりVaultの項目キーを使います。 同じプロジェクト・Vault環境では、別の項目がすでに使用している同じ登録先・種類・名前への割り当てを拒否します。対応表を作る前の登録先も確認します。
+Registration and lookup use the saved name and destination. After changing either, set up monitoring at the new destination. Unmapped items use their vault key names. Within a project and vault environment, ReleaseVault rejects names already assigned to another item of the same type at that destination, including older bindings.
 
-生成するビルド用YAMLに反映する場合は、対象リポジトリを選びます。ワークフローには `.github/workflows/build-updater.yml` を、ジョブには `build_darwin_aarch64` などのジョブIDを指定できます。それぞれ空欄の場合は、生成するワークフローまたはそのワークフロー内で当該項目を使う全ジョブが対象です。ワークフローやジョブの指定は、既存のGitHub Actionsのアクセス権限を変更する操作ではありません。
+To use the mapping in a generated workflow, choose its target repository. Enter `.github/workflows/build-updater.yml` as the workflow and a job ID such as `build_darwin_aarch64` if the mapping is job-specific. Leaving those fields blank applies the mapping to the generated workflow and its jobs that use the item. Manage existing GitHub Actions access in GitHub.
 
-### CI設定テンプレートを書き出す
+### Export CI setup templates
 
-「Actionsの対応表」で登録先と形式を選び、「書き出す」を押します。現在の配布先とVault環境で、選んだ登録先に明示的に紐づけた項目が対象です。資格情報本体が未登録でも書き出せます。
+In **Actions mappings**, choose a destination and format, then select **Export**. The export includes items explicitly mapped to that destination for the current distribution target and vault environment. A mapping can be exported before its credential is entered.
 
-- `.env.example` はVault項目キーを変数名として並べ、GitHub上の名前をコメントに記載します。値はすべて `REPLACE_ME` です。
-- コマンド例はSecretとVariableの違い、対象リポジトリ、Environmentを反映します。実行する場合は、登録先を確認して入力ファイルのプレースホルダーを差し替えます。
-- 登録チェックリストにはGitHub上の名前と対応するVault項目キーを並べます。
+- `.env.example` lists vault keys as environment variables, GitHub names as comments, and `REPLACE_ME` as the value.
+- The `gh` command examples use the correct Secret or Variable command and specify the repository and Environment. Verify the destination and replace the input-file placeholder before running an example.
+- The registration checklist pairs each GitHub name with its vault key.
 
-書き出しには保存済みの値、鍵ファイルの内容、ローカルの開発フォルダやSSHキーのパスを含めません。
+These are metadata-only exports. They omit stored values, key contents, local development folders, and SSH key paths.
 
-### GitHub Actionsの実行結果
+### GitHub Actions workflow runs
 
-サイドバーの「Actionsの実行結果」から対象リポジトリを選び、「最新20件を取得」を押します。実行名・状態・ブランチ・コミット・日時・試行回数を表示し、各実行をGitHubで開けます。結果は取得日時とともに暗号化した保管庫へ保存し、取得に失敗した場合は前回の結果を保持します。履歴はリポジトリ全体が対象です。
+Open **Actions workflow runs**, choose a repository, and fetch its latest 20 runs. View the workflow name, status, branch, commit, timestamps, and attempt number, and open the run in GitHub. ReleaseVault stores the results and fetch time encrypted and retains the previous results if a fetch fails.
 
-GitHub App接続時は、GitHub側でRepository permissionsのActionsをRead-onlyに設定し、アプリ内でリポジトリを再取得して、そのリポジトリの「Actionsの実行結果」を「読み取り」に設定します。取得時は対象リポジトリ1件、Actions読み取りに限定したトークンを使います。App未接続のプロジェクトでは、GitHub CLIのログインを使用します。
+For GitHub App connections, grant the App read-only **Actions** repository permission on GitHub, refresh repositories, and enable read access for workflow runs in ReleaseVault. The fetch uses a token scoped to one repository and Actions read access. Projects without an App use the GitHub CLI session.
 
 ### Tauri Updater
 
-直接更新を扱う配布先でTauriの行を選択し、鍵ペア・専用パスワードを生成します。既存鍵は上書きしません。対象アプリの設定に公開鍵とHTTPSエンドポイントを追加し、平文JSONの `tauri.conf.json` を選択して照合します。既に配布したアプリの鍵交換には移行計画が必要です。
+On a target that supports direct updates, select a Tauri credential and generate a new signing key pair and password. Existing keys are preserved. Add the public key and HTTPS endpoints to the target app and select its plain JSON `tauri.conf.json` to verify the configuration. Replacing the key used by an already distributed app requires a migration plan.
 
-署名検証は `.sig` → 成果物の順で選択。成果物はRustでストリーム検証します。更新JSON生成には、入力した版と署名内の版が一致する必要があります（Tauri CLIで手動署名する場合は `--app-version`）。「更新JSONを生成」は指定したプラットフォーム1件を書き出します。複数OS分は、サイドバーまたはTauriの「更新JSONまとめ」で統合します。
+To verify a signature, choose the `.sig` file and then its artifact. Rust verifies the artifact as a stream. To generate an update JSON, the release version must match the version embedded in the signature. Use `--app-version` when signing manually with Tauri CLI. A single-target export writes one platform. Use **Combined update JSON** to merge multiple platforms.
 
-対象の配布先で「現在の配布先を追加」を押し、バージョン・プラットフォーム・HTTPS URLを入力します。続けて.sigとローカル成果物を選ぶと、署名と署名に含まれるバージョンを検証して追加します。画面を閉じて別の配布先へ切り替え、同じ版の成果物を追加できます。最後に「まとめてJSONを書き出す」で1つのlatest.jsonにします。重複するプラットフォームは削除して再検証してください。
+Select the distribution target, add the current platform, and enter the version, platform, and HTTPS URL. Select the `.sig` file followed by its local artifact. Repeat for the other platforms of the same version, then export one combined `latest.json`. Remove an existing platform before adding a replacement.
 
-まとめはプロジェクト・環境ごとに暗号化して保管し、バックアップにも含めます。検証後に公開鍵が変更された場合は書き出しを拒否します。OS・CPUの指定は選択内容を使用します。
+Combined drafts are encrypted per project and environment and included in backups. If the public key changes after verification, reverify the artifacts before exporting.
 
-「公開ファイルを照合」は記録したHTTPS URLからファイルを取得し、保存した署名・公開鍵と、署名内のバージョンを検証します。成功・署名不一致・未公開・アクセス拒否・取得失敗を確認日時付きで保管します。取得は最大2 GiB・3分、転送は最大5回で、転送先もHTTPSに限ります。認証トークンは送信せず、一般公開されたファイルが対象です。「取得を中止」「ロックして中止」で停止できます。公開鍵や対象を変更した場合、古い取得結果は適用しません。検証日時以降に公開ファイルが変更されている可能性があるため、配信後や差し替え後は再度照合してください。
+**Verify hosted file** downloads a publicly accessible HTTPS artifact and validates it against the saved signature, public key, and version in the signature. The result includes the check time and distinguishes success, a signature mismatch, an unpublished or inaccessible file, and download failure. Downloads are limited to 2 GiB, three minutes, and five redirects over HTTPS. The request is unauthenticated. You can cancel it or lock the vault and cancel. Stale results are discarded when the key or target changes. Recheck hosted files after publishing or replacing them.
 
-「ビルド用Actionsを書き出す」は、プロジェクトに設定した直接配布先からOS・CPUを選択し、手動実行用のYAMLを生成します。macOSのApple Silicon／Intel、Windows x64、Linux AppImage x64に対応します。「更新JSONまとめ」からも開けます。保存したファイルは対象リポジトリの.github/workflowsに配置してください。
+**Export build workflow** generates a manual workflow for the selected OS and CPU targets. It supports macOS Apple Silicon and Intel, Windows x64, and Linux AppImage x64. The action is also available from **Combined update JSON**. Save the YAML under `.github/workflows/` in the target repository.
 
-生成したワークフローは、選択したGitHub Environmentの資格情報を使用します。各ジョブでRustターゲットとNode.jsを準備し、Updater成果物の生成を有効化してビルドします。署名ファイルと対応する成果物がそろっていることを確認し、OS・CPUごとに別名でアップロードします。全ビルド成功後は、各フォルダーを保持したrelease-bundleを作成します。再実行ではそのプラットフォームの成果物を置き換え、14日間保持します。
+The generated workflow uses the configured GitHub Environment and mappings. Each job sets up Node.js and the Rust target, enables updater artifacts, builds the application, checks that signature files have corresponding artifacts, and uploads the results by OS and CPU. After all builds succeed, a collection job creates a `release-bundle` with the platform folders. Artifacts are retained for 14 days. Rerunning a build replaces that platform's artifacts.
 
-対象リポジトリにはnpm・Tauri CLI・Updaterの公開鍵とエンドポイントを設定し、GitHub Environmentに更新用の秘密鍵を登録してください。macOSのコード署名・公証にはAppleの資格情報も設定します。Windowsのコード署名プロバイダーなど、OS固有の署名設定は対象アプリ側で準備します。生成ファイルを配置後、Actionsのworkflow_dispatchから実行します。参考: [Tauri Updater](https://v2.tauri.app/plugin/updater/)。
+Set up npm, Tauri CLI, the updater public key, endpoints, and the GitHub credential mappings in the target repository. Configure the Apple credentials if the macOS build uses code signing or notarization. Set up platform-specific signing providers in the target app, then dispatch the workflow from GitHub Actions. [Tauri Updater](https://v2.tauri.app/plugin/updater/)
 
-### ワークフローの差分とDraft PR
+### Preview workflows and create draft pull requests
 
-「ビルド用Actionsを書き出す」でOS・CPUと対象リポジトリを選び、「差分を取得して確認」を押します。既定ブランチの特定コミットから.github/workflows/build-updater.ymlを読み、生成内容との差分を表示します。ファイルが存在しない場合は新規追加として扱い、同じ内容の場合はPR作成を省きます。プレビューはプロジェクト・環境ごとに暗号化して保管します。
+In **Export build workflow**, choose the platforms and repository and select **Preview repository changes**. ReleaseVault compares the generated workflow with `.github/workflows/build-updater.yml` at a specific commit on the default branch. A missing file is shown as an addition. Identical content needs no pull request. Previews are encrypted per project and environment.
 
-対象と差分を確認し、チェックボックスとマスターパスワードで確認して「Draft PRを作成」を押します。専用のreleasevault/updater-…ブランチに確認したファイルを保存し、既定ブランチを対象とするDraft PRを作成します。「GitHubでPRを開く」から確認できます。既定ブランチがプレビュー後に更新された場合は差分を取り直してください。
+Review the destination and diff, check the confirmation box, and reauthenticate to choose **Create draft PR**. ReleaseVault writes the reviewed file on a dedicated `releasevault/updater-…` branch and opens a draft pull request targeting the default branch. Open it in GitHub to review it. If the default branch moved, fetch a fresh preview first.
 
-GitHub AppはプレビューにContents読み取りを使います。PR作成には、そのリポジトリのContents・Workflows・Pull requestsを読み書きに設定します。GitHub側で権限を追加したらリポジトリを再取得し、アプリ内の許可も保存してください。取得時はContents読み取り、作成時は3つの書き込み権限と対象リポジトリ1件に限定したトークンを発行します。CLI接続ではGitHub CLIのログインを使い、非公開リポジトリにはrepoスコープ、ワークフロー変更にはworkflowスコープが必要です。
+A GitHub App uses Contents read access for previews. Draft PR creation requires read and write access to Contents, Workflows, and Pull requests for that repository. Refresh repositories after changing GitHub permissions and save the matching access in ReleaseVault. Tokens are restricted to the target repository and required permissions. GitHub CLI connections use the CLI login. Private repositories require the `repo` scope, and workflow edits require the `workflow` scope.
 
-通信失敗時は、同じ差分画面から再試行してください。同じ変更から決定されるブランチを調べ、確認済みコミットと同じファイル・親コミットである場合に再利用します。PRが作成済みなら既存の番号を取得します。途中で停止した場合は専用ブランチだけが残ることがあります。接続・権限・ロック状態の変更は、次のAPI要求前に確認します。
+If a request fails, retry from the same preview. ReleaseVault reuses the dedicated branch when the file and parent commit match, and returns an existing PR if present. An interrupted creation can leave a branch. ReleaseVault rechecks the connection, permissions, and lock state before subsequent API requests.
 
-### CSVとバックアップ
+### CSV and backups
 
-CSVはUTF-8、ヘッダーは次の順序です。引用符・改行を含むCSVに対応し、一行でも無効なら全体を取り消します。既登録値の上書きは拒否します。エクスポートでは通常値を含め**すべての値を除外**します。
+CSV import uses UTF-8 and the header order below. It supports quoted values and embedded newlines. If any row is invalid, the entire import is rolled back. Existing values are protected from overwrite. CSV export omits all stored values.
 
 ```csv
 key,name,kind,value,expires
@@ -166,15 +186,15 @@ RELEASE_ACCOUNT,Release account,id,example-team,
 CUSTOM_SIGNING_TOKEN,Signing token,secret,,2028-12-31
 ```
 
-復旧にはCSVではなく「バックアップ」で作成する暗号化済み `.rvbackup` とマスターパスワードの両方が必要です。新しい保管庫の初回画面から復元できます。復元は既存の保管庫を上書きしません。別フォルダーで復元を試すには、アプリを終了し、macOSでは以下のように起動します。
+To recover a vault, use the encrypted `.rvbackup` file from **Settings → General → Backup** and the master password. Restore from the first-run screen of a new vault. To test recovery in another folder, quit ReleaseVault and start it on macOS with an absolute vault directory.
 
 ```sh
 open -n "/path/to/ReleaseVault.app" --args --vault-dir "/absolute/path/to/new-vault"
 ```
 
-## 保管方式と検証
+## Storage and verification
 
-メイン画面と分離した詳細パネルは、それぞれ独立した Tauri の `WebviewWindow` です。詳細パネルを閉じるとメイン画面に戻ります。Rustがドキュメント・選択状態・鍵を所有し、ウインドウには表示用データだけを渡します。SQLiteの1レコードを変更単位とし、暗号化した変化をリビジョン付きで保存します。OS乱数で生成した256ビット鍵をArgon2id（64 MiB、3回）由来の鍵でラップし、ドキュメントと各値をXChaCha20-Poly1305で暗号化します。バックアップは端末のキーチェーンに依存しません。5分の無操作でメモリ上のセッションを破棄します。アプリが扱うのはローカルファイルと利用者が指定したGitHub登録先であり、専用サーバーは不要です。
+The main window, detached inspector, and settings run in independent Tauri `WebviewWindow` instances. Rust owns the document, selection state, and keys and sends the data needed for display. The vault stores encrypted, revisioned changes in a SQLite record. It wraps a random 256-bit key using a key derived with Argon2id (64 MiB, three passes), and encrypts the document and individual values with XChaCha20-Poly1305. Portable backups are independent of the device keychain. The in-memory session is cleared after five minutes of inactivity. ReleaseVault needs no dedicated server.
 
 ```sh
 npm ci
@@ -182,53 +202,52 @@ npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-テストは実際のTauri CLIによる署名と改変拒否、マニフェストの版・配布先、暗号化保存と復元、環境分離、CSVの原子性、模擬CLIでのGitHub送信、ローカル模擬REST APIでのJWT署名・権限制限・Secret暗号化・Variable登録・メタデータ監視を検査します。外部アカウントは不要です。
+Tests cover signing and tamper detection with Tauri CLI, manifest versions and targets, encrypted storage and recovery, environment isolation, atomic CSV import, a mock GitHub CLI, and local mock REST APIs for scoped tokens, encrypted secrets, variables, and monitoring. The automated suite uses no external accounts.
 
 ## Roadmap
 
-### 次に進める改善
+### Next
 
-1. 🟠 [Next] **ローテーションと復旧。** 有効期限、次回更新予定日、最終更新日、最終確認日を別々に記録する。既存の期限一覧に更新予定を追加し、対象項目から復旧手順へ移動できるようにする。AndroidのUpload KeyリセットとAppleのAPIキー・証明書の失効／再発行から、担当者、公式手順、影響する配布先、再登録先、更新後の確認をテンプレート化する。Apple APIキーなどは運用上の更新予定日を設定できるようにする。
+- 🟠 [Next] **Record external secret locations.** Track where a credential is stored in an OS credential store or external vault, and what it is used for, without copying the secret into ReleaseVault.
 
-### プラットフォーム別の追加候補
+### Platform-specific additions
 
-| 対象 | 現行の主な項目 | 追加する項目・確認 |
+| Platform | Current coverage | Planned additions |
 | --- | --- | --- |
-| Apple | Team ID、Bundle ID、App ID、配布用証明書と書き出しパスワード、アプリ用パスワード、App Store Connect APIキー3点、期限照合 | Developer ID Application / Installer、Apple Distribution / Developmentの種別・用途と、公証の要否を配布先に紐づける。公証の認証方式、APIキーの保管有無・保管先・ロールを記録する。 |
-| Android / Google Play | パッケージ名、直接配布・アップロード用キーストア、Aliasとパスワード、Play署名用・アップロード用のSHA-256 | Upload KeyとPlay管理のApp Signing Keyを鍵の役割として明示する。ローカルのキーストアパス、役割ごとのSHA-1 / SHA-256、リセット申請の担当・公開証明書（PEM）の準備・CI再登録手順をまとめる。 |
-| Windows | Publisher、署名方式・サービス、PFXとパスワード、StoreのPackage Identity | OV / EV、自己署名、未署名などの運用方針、署名用ファイル（PFX / PKCS#12）の保管先、証明書Subject、RFC 3161タイムスタンプURLを記録し、Publisherと照合できるようにする。 |
-| Linux | 配布先ごとのパッケージ形式、GPG鍵ID・秘密鍵、Flatpak ID | パッケージ／リポジトリ署名の適用先とGPGパスフレーズの保管先を記録する。CIランナーやディストリビューションごとに、WebKit2GTKやビルドツールなどの依存関係をメモできるようにする。 |
-| Tauri 2 | Updater署名鍵、パスワード、公開鍵、設定照合、成果物の署名検証 | Updater鍵ファイルの参照先と `tauri.conf.json` の `pubkey` を紐づける。Tauriの `identifier` を各配布先のBundle ID／パッケージ名と対応付け、ウインドウごとのCapability設計を記録する。 |
-| GitHub Actions | リポジトリ／Environmentへの登録と照会、権限管理、ワークフロー生成 | 項目キーと登録名の対応表、利用ジョブ、更新予定と最終確認日時を、準備状況と復旧手順から参照できるようにする。 |
+| Apple | Team ID, Bundle ID, App ID, distribution certificates and export passwords, app-specific passwords, App Store Connect API credentials, expiry matching | Link Developer ID Application/Installer and Apple Distribution/Development to target and purpose. Track notarization requirements, authentication method, and API key storage and role. |
+| Android / Google Play | Package name, direct and upload keystores, aliases and passwords, Play app signing and upload SHA-256 fingerprints | Clarify upload key versus Play-managed app signing key roles. Record keystore paths, SHA-1/SHA-256 by role, and ownership, PEM preparation, and CI registration steps for resets. |
+| Windows | Publisher, signing providers and methods, PFX and password, Microsoft Store Package Identity | Record OV/EV, self-signed, or unsigned policy, PFX/PKCS#12 storage, certificate subject, and RFC 3161 timestamping URL. Check the certificate against the publisher. |
+| Linux | Packaging targets, GPG key ID and private key, Flatpak ID | Record package or repository signing scope and GPG passphrase storage. Track dependencies such as WebKit2GTK and build tools per runner or distribution. |
+| Tauri 2 | Updater signing keys and passwords, public key, configuration and artifact verification | Link local updater key references to `pubkey` in `tauri.conf.json`. Map `identifier` to bundle/package IDs and record capabilities by window. |
+| GitHub Actions | Repository and Environment registration and lookup, permissions, workflow generation | Show credential-to-CI mappings, consuming jobs, rotation dates, and last reviews in readiness and recovery workflows. |
 
-### その後の改善
+### Later
 
-- 🔴 [Later] **メタデータと秘密値の保管先を分離。** 暗号化Vaultに保管する方式に加え、OS Keychain / Credential Manager / Secret Service、1Password、ローカルの暗号化ファイルを参照する方式を検討する。参照方式でも、鍵の役割・期限・CI設定名・保管先を記録できるようにする。既存データの移行と復元、外部保管先を使えない場合の表示、Rust側での秘密値取得の権限を設計する。平文での永続保存、WebViewの `localStorage` への秘密値保存、書き出しへの混入を防ぐ。
-- 🔴 [Later] **配布チェック項目のカスタマイズ。** プロジェクトごとに署名・公開方式を明示し、外部SDKで必要なSHA-256指紋などを必須にできるようにする。
-- 🔴 [Later] **期限・ローテーション予定の通知。** 一覧表示を土台に、通知する日数と対象環境を設定できるようにする。OS通知には期限確認に必要な最小限の情報を載せる。
-- 🔴 [Later] Apple / Google / MicrosoftのアカウントAPI、自動更新・失効手続き、HSM/KMS・チーム承認・端末間E2EE同期。
+- 🔴 [Later] **Separate metadata from secret storage.** Explore references to OS Keychain, Credential Manager, Secret Service, 1Password, and locally encrypted files. Plan migration and recovery, unavailable-store behavior, Rust-side access, and protection against plaintext persistence and accidental exports.
+- 🔴 [Later] Apple, Google, and Microsoft account APIs, automated renewal and revocation, HSM/KMS, team approvals, and end-to-end encrypted device sync.
 
-### 実装済み
+### Implemented
 
-- 🟢 [Done] 3言語のシート、14の配布先、独自項目、期限・監査履歴、パネル分離、暗号化Vault、ロック、CSV、暗号化バックアップ。
-- 🟢 [Done] GitHub CLI経由のSecret・Variable登録とメタデータ監視、Updater鍵生成・設定照合・署名検証・単一プラットフォームの更新JSON、ビルドワークフロー書き出し。
-- 🟢 [Done] 証明書と保存済み秘密鍵の公開鍵照合、指紋記録、プロジェクト間の参照共有、変更前の影響先表示、対応Macの本人認証によるロック解除。
-- 🟢 [Done] GitHub App接続、リポジトリ単位の権限設定、対象を限定したトークンでの登録と監視。2026年11月5日に、実際のGitHub Appと非公開リポジトリ1件でRust側の接続・権限切り替え・SecretとVariableの作成および更新を確認。読み取り権限で取得した更新日時はGitHub CLIでの照会と一致。
-- 🟢 [Done] Actions結果の取込。リポジトリ別の直近20件、状態・ブランチ・コミット・試行回数・取得日時、GitHubの実行画面へのリンク。GitHub AppのActions読み取り権限とCLI接続に対応。
-- 🟢 [Done] 用途別セット表示、61項目の入力例、Apple Accountパスワードの保管、アプリ用パスワードの発行名、App IDの自動入力とPrefix修正。
-- 🟢 [Done] 複数プラットフォーム更新JSONの統合。署名・版を検証して追加し、プロジェクト・環境ごとに暗号化して保管。同一プラットフォーム重複・異なる版・検証後の公開鍵変更を拒否。
-- 🟢 [Done] 公開HTTPS URLの成果物をストリーム取得し、署名・公開鍵・版を照合。結果・確認日時を保管し、取得中止とロック、変更済みデータへの遅延結果の適用拒否に対応。
-- 🟢 [Done] 複数OSのActions書き出し。OS・CPUを選択し、Rust・Node設定、更新成果物の生成、署名ファイル確認、OS別アップロードと全成功後のまとめを生成。
-- 🟢 [Done] 既定ブランチとの差分プレビュー、確認・再認証後のDraft PR作成、既定ブランチ更新時の拒否と、既存ブランチ・PRの再利用。GitHub AppとCLIに対応。
-- 🟢 [Done] Apple APIによる証明書・プロビジョニングプロファイルの期限取得。短期・読み取り限定トークン、ファイル照合後の期限反映、無効状態と確認日時、共有元の更新に対応。
-- 🟢 [Done] プロジェクト・環境を横断する期限一覧。無効・期限切れ・30日以内・Apple API未照合・期限未設定の優先表示、共有値の集約、絞り込み、対象項目への移動。
-- 🟢 [Done] Apple API照合済み項目の一括再確認。現在のシートで、保存済みの期限・照合状態と取得結果を比較。保存値への反映は個別のファイル照合で実施。
-- 🟢 [Done] 更新準備用に、絞り込んだ期限一覧をタブ区切りでコピー。項目名、共有元、環境、期限、状態、影響先を含む。
-- 🟢 [Done] GitHub Actionsの対応表。資格情報の登録前から、項目ごとにSecret・Variable名、リポジトリ、Environment、ワークフロー、ジョブIDを保存。送信・照会と対象ジョブのワークフロー生成で対応表を使用。既存項目は変更しない限り従来のキー名を使用。
-- 🟢 [Done] プロジェクトと配布先を横断する準備状況。環境・配布先で絞り込み、必須の未登録、期限切れ、30日以内、Appleの無効状態を集計。詳細から対象の資格情報を開ける。
-- 🟢 [Done] CI設定テンプレートの書き出し。配布先・環境のActions対応表から、登録先ごとに `.env.example`、`gh` コマンド例、登録チェックリストを生成。
-- 🟢 [Done] 更新計画の期間で期限一覧を絞り込み。7・30・90日以内の対象を抽出し、確認優先順または期限の早い順で一覧をコピーできる。
+- 🟢 [Done] Three UI languages, 14 distribution targets, custom entries, expiry tracking, audit history, detachable details, encrypted vault and backups, lock, and CSV.
+- 🟢 [Done] GitHub CLI registration and metadata monitoring for Secrets and Variables, updater key generation, configuration and signature verification, single-platform update manifests, and workflow export.
+- 🟢 [Done] Certificate/private key matching and fingerprints, cross-project references, impact review before shared changes, and Mac authentication unlock on compatible hardware.
+- 🟢 [Done] GitHub App connections, per-repository access, and scoped registration and monitoring. On November 5, 2026, the Rust integration was checked with a real GitHub App and one private repository. Read-only timestamps agreed with GitHub CLI results.
+- 🟢 [Done] The latest 20 Actions runs per repository with status, branch, commit, attempt count, timestamps, and links. Supports App-based read access and GitHub CLI.
+- 🟢 [Done] Credential groups and input examples, Apple Account password storage, app-specific password labels, and automatic App ID with an editable prefix.
+- 🟢 [Done] Multi-platform update manifests with signature and version checks, encrypted drafts, duplicate prevention, and checks for public key changes.
+- 🟢 [Done] Streamed HTTPS artifact verification with recorded results, cancellation, and stale-result protection.
+- 🟢 [Done] Multi-OS Actions exports with selectable platforms, signed updater artifact checks and uploads, and final collection after successful builds.
+- 🟢 [Done] Workflow diff preview, reauthenticated draft PR creation, stale preview rejection, and branch/PR reuse through GitHub App or CLI.
+- 🟢 [Done] Apple API expiry lookup with short-lived read-only tokens, stored-file matching, invalid profile status, and check times.
+- 🟢 [Done] Cross-project expiry overview, shared-entry grouping, filters, links to credentials, 7/30/90-day views, sorting, and tab-separated export.
+- 🟢 [Done] Bulk recheck of matched Apple resources, with comparisons for expiry and validity and file matching before applying changes.
+- 🟢 [Done] Metadata-only CI template exports and per-item GitHub Actions mappings for repository, Environment, name, workflow, and job.
+- 🟢 [Done] Cross-project release readiness, per-target signing configuration, and explicit required/optional overrides.
+- 🟢 [Done] Rotation schedules and recovery guides for Apple keys and certificates and Google Play upload keys.
+- 🟢 [Done] Configurable OS reminders for expiry and rotation, with count-only notifications and persistent deduplication.
 
-### 実環境での確認待ち
+### Pending real-world verification
 
-- ⭕️ [Pending] 実際のAppleチームAPIキーによる期限取得（JWT署名・ページ送り・照合・権限エラーは模擬APIで検証済み）、実リポジトリでのDraft PR作成と追加権限の確認（模擬APIで検証済み）、実際の公開済みリリースURLでの成果物照合（ローカルHTTPSと実署名による検証は実施済み）、パスキーの署名・関連ドメイン設定と実機認証、新規GitHub AppのActions読み取り権限による実リポジトリ照会（CLIで検証用非公開リポジトリの履歴0件を照会済み）、本人操作を伴うMac認証の実機確認、実リポジトリでのActionsビルド、ストアへの提出、Windows/Linuxでの実機動作、配布用macOS署名・公証。
+- ⭕️ [Pending] OS notification delivery and permission settings on macOS, Windows, and Linux.
+- ⭕️ [Pending] Apple expiry lookup with a real team API key, draft PR creation with real repository permissions, and artifact verification against a published release URL. The mock and local HTTPS paths have been tested.
+- ⭕️ [Pending] Signed passkey build, Associated Domains, real passkey and Mac authentication, GitHub App read access to real Actions runs, Actions builds, store submissions, Windows/Linux device testing, and macOS distribution signing and notarization.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, Search, Info, Link2, Copy } from "lucide-react";
 import { credentialName, targets } from "./guide";
 import type { Sheet, T, ExpiryItem, ExpiryState } from "./types";
@@ -19,6 +19,9 @@ export function ExpiryOverview({
   const [sort, setSort] = useState("priority");
   const [query, setQuery] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => {
+    setCopyStatus("");
+  }, [filter, project, env, horizon, sort, query]);
   const labels: Record<ExpiryState, string> = {
     invalid: t("無効", "Invalid", "无效"),
     expired: t("期限切れ", "Expired", "已过期"),

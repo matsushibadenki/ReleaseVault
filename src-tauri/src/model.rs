@@ -23,6 +23,8 @@ pub struct Project {
     pub custom: Vec<Def>,
     #[serde(default)]
     pub development_directory: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub readiness: BTreeMap<String, crate::readiness::Policy>,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionsMapping {
@@ -80,6 +82,10 @@ pub struct Event {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Document {
     #[serde(default)]
+    pub reminders: crate::reminders::Settings,
+    #[serde(default)]
+    pub reminder_receipts: BTreeMap<String, crate::reminders::Receipt>,
+    #[serde(default)]
     pub rotations: BTreeMap<String, crate::rotation::Plan>,
     #[serde(default)]
     pub actions_mappings: BTreeMap<String, ActionsMapping>,
@@ -121,10 +127,13 @@ impl Document {
                 targets: vec!["mac-direct".into(), "mac-store".into()],
                 custom: vec![],
                 development_directory: String::new(),
+                readiness: BTreeMap::new(),
             }],
             github_apps: BTreeMap::new(),
             actions_mappings: BTreeMap::new(),
             rotations: BTreeMap::new(),
+            reminders: Default::default(),
+            reminder_receipts: BTreeMap::new(),
             action_reports: BTreeMap::new(),
             release_drafts: BTreeMap::new(),
             workflow_previews: BTreeMap::new(),
@@ -380,6 +389,7 @@ impl Document {
             targets,
             custom: vec![],
             development_directory: String::new(),
+            readiness: BTreeMap::new(),
         });
         Ok(id)
     }

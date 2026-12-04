@@ -1202,3 +1202,184 @@ fn readiness_checks_each_channel_and_environment_without_revealing_values() {
         assert!(!data.contains(excluded));
     }
 }
+
+#[test]
+fn rotation_plan_survives_replacement_and_shares_only_within_its_environment() {
+    let mut doc = Document::initial();
+    let scope = Scope::default();
+    let key = Zeroizing::new(vault::random());
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let field = "APPLE_API_KEY_P8";
+    let plan = rotation::Plan {
+        next: "2026-12-03".into(),
+        rotated: "2026-06-01".into(),
+        reviewed: "2026-12-04".into(),
+        contact: "Release team".into(),
+    };
+
+    // A plan can be entered before a credential is available.
+    doc.set_rotation_plan(&scope, field, plan.clone(), today).unwrap();
+    assert!(doc.entry(&scope, field).is_err());
+    assert_eq!(rotation::schedule(&doc, &scope, today)[0].days, -1);
+    assert_eq!(
+        doc.set_rotation_plan(&scope, field, rotation::Plan {
+            reviewed: "2026-12-05".into(),
+            ..plan.clone()
+        }, today).unwrap_err(),
+        "rotation-future"
+    );
+    assert_eq!(
+        doc.set_rotation_plan(&scope, field, rotation::Plan {
+            next: "2026-02-29".into(),
+            ..plan.clone()
+        }, today).unwrap_err(),
+        "date"
+    );
+
+    doc.save(&scope, field, b"FIRST_TEST_KEY", "", &key).unwrap();
+    let receiver = doc.add_project("Linked app", vec!["mac-store".into()]).unwrap();
+    let linked = Scope { project: receiver, target: "mac-store".into(), ..scope.clone() };
+    doc.link(&linked, field, scope.project).unwrap();
+    doc.save(&scope, field, b"SECOND_TEST_KEY", "2027-01-10", &key).unwrap();
+
+    assert_eq!(doc.rotation_plan(&linked, field).unwrap().reviewed, "2026-12-04");
+    assert_eq!(
+        doc.set_rotation_plan(&linked, field, rotation::Plan::default(), today).unwrap_err(),
+        "shared-readonly"
+    );
+    let staging = Scope { env: "Staging".into(), ..scope.clone() };
+    assert!(doc.rotation_plan(&staging, field).is_none());
+    let rows = rotation::schedule(&doc, &linked, today);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].scope, scope);
+    assert_eq!(rows[0].projects, [scope.project, receiver]);
+    assert_eq!(rows[0].expires.as_deref(), Some("2027-01-10"));
+    let public = serde_json::to_string(&rows).unwrap();
+    assert!(!public.contains("SECOND_TEST_KEY"));
+    assert!(!public.contains("Release team"));
+
+    let encoded = serde_json::to_value(&doc).unwrap();
+    let mut restored: Document = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(restored.rotation_plan(&scope, field).unwrap().rotated, "2026-06-01");
+    restored.set_rotation_plan(&scope, field, rotation::Plan::default(), today).unwrap();
+    assert!(rotation::schedule(&restored, &scope, today).is_empty());
+    assert!(restored.entry(&scope, field).is_ok());
+    let mut old = encoded;
+    old.as_object_mut().unwrap().remove("rotations");
+    let old_doc: Document = serde_json::from_value(old).unwrap();
+    assert!(old_doc.rotation_plan(&scope, field).is_none());
+}
+
+#[test]
+fn reminders_batch_only_selected_environments_and_deduplicate_saved_dates() {
+    let mut doc = Document::initial();
+    let prod = Scope::default();
+    let staging = Scope { env: "Staging".into(), ..prod.clone() };
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let key = Zeroizing::new(vault::random());
+    let field = "APPLE_CERTIFICATE";
+    doc.save(&prod, field, b"SECRET_FIXTURE", "2026-12-11", &key).unwrap();
+    doc.save(&staging, field, b"STAGING_FIXTURE", "2026-12-08", &key).unwrap();
+    doc.set_rotation_plan(&prod, field, rotation::Plan {
+        next: "2026-12-04".into(),
+        ..Default::default()
+    }, today).unwrap();
+    let other = doc.add_project("Related Project", vec!["mac-direct".into()]).unwrap();
+    let linked = Scope { project: other, ..prod.clone() };
+    doc.link(&linked, field, prod.project).unwrap();
+    assert!(reminders::collect(&doc, &prod, today).is_empty());
+
+    doc.reminders.enabled = true;
+    doc.reminders.days = 7;
+    let batch = reminders::collect(&doc, &linked, today);
+    assert_eq!((batch.expiry, batch.rotation), (1, 1));
+    let body = batch.body("en");
+    for sensitive in ["APPLE_CERTIFICATE", "2026-12-11", "Related Project", "SECRET_FIXTURE"] {
+        assert!(!body.contains(sensitive));
+    }
+    batch.record(&mut doc);
+    let mut restored: Document = serde_json::from_slice(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert!(reminders::collect(&restored, &prod, today).is_empty());
+
+    let tomorrow = today.succ_opt().unwrap();
+    let overdue = reminders::collect(&restored, &prod, tomorrow);
+    assert_eq!((overdue.expiry, overdue.rotation), (0, 1));
+    overdue.record(&mut restored);
+    assert!(reminders::collect(&restored, &prod, tomorrow).is_empty());
+    assert!(reminders::collect(&restored, &prod, today).is_empty());
+
+    restored.save(&prod, field, b"ANOTHER_VALUE", "2026-12-12", &key).unwrap();
+    assert_eq!(reminders::collect(&restored, &prod, tomorrow).expiry, 1);
+    restored.reminders.environments = vec!["Production".into(), "Staging".into()];
+    assert_eq!(reminders::collect(&restored, &prod, tomorrow).expiry, 2);
+    restored.reminders.days = 0;
+    assert!(restored.reminders.validate().is_err());
+    assert!(reminders::collect(&restored, &prod, tomorrow).is_empty());
+}
+
+#[test]
+fn readiness_policy_overrides_defaults_by_project_and_target() {
+    use crate::readiness::{overview, MacSigning, Notarization, Policy, Requirement, State, Switch};
+
+    let mut doc = Document::initial();
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    let direct = Scope::default();
+    let store = Scope { target: "mac-store".into(), ..direct.clone() };
+    let android = doc.add_project("Android app", vec!["android-play".into(), "android-apk".into()]).unwrap();
+    let play = Scope { project: android, target: "android-play".into(), ..direct.clone() };
+    let apk = Scope { target: "android-apk".into(), ..play.clone() };
+    let staging = Scope { env: "Staging".into(), ..play.clone() };
+
+    let original = serde_json::to_value(&doc).unwrap();
+    let legacy: Document = serde_json::from_value(original).unwrap();
+    assert!(legacy.project(&direct).unwrap().readiness.is_empty());
+    let direct_policy = Policy {
+        mac_signing: MacSigning::Identity,
+        notarization: Notarization::Api,
+        updater: Switch::Enabled,
+        optional: ["RELEASE_REPOSITORY".into()].into(),
+        ..Policy::default()
+    };
+    doc.set_readiness_policy(&direct, direct_policy).unwrap();
+    let play_policy = Policy {
+        required: ["PLAY_APP_SIGNING_SHA256".into()].into(),
+        optional: ["PLAY_UPLOAD_KEYSTORE_PASSWORD".into()].into(),
+        ..Policy::default()
+    };
+    doc.set_readiness_policy(&play, play_policy.clone()).unwrap();
+    assert_eq!(doc.set_readiness_policy(&apk, play_policy.clone()).unwrap_err(), "readiness-policy");
+    assert_eq!(doc.set_readiness_policy(&play, Policy {
+        optional: ["PLAY_APP_SIGNING_SHA256".into()].into(),
+        ..play_policy.clone()
+    }).unwrap_err(), "readiness-policy");
+    assert_eq!(doc.set_readiness_policy(&store, Policy {
+        updater: Switch::Enabled,
+        ..Policy::default()
+    }).unwrap_err(), "readiness-policy");
+
+    let key = Zeroizing::new(vault::random());
+    doc.save(&play, "PLAY_UPLOAD_KEYSTORE_PASSWORD", b"test-password", "2026-12-03", &key).unwrap();
+    let state = overview(&doc, date);
+    let items = |scope: &Scope| &state.channels.iter().find(|channel| &channel.scope == scope).unwrap().items;
+    let required = |scope: &Scope, field: &str| items(scope).iter().any(|item| {
+        item.key == field && item.requirement != Requirement::Optional && item.issues.contains(&State::Missing)
+    });
+
+    assert!(required(&direct, "APPLE_SIGNING_IDENTITY"));
+    assert!(required(&direct, "APPLE_API_KEY_P8"));
+    assert!(required(&direct, "TAURI_UPDATER_PUBLIC_KEY"));
+    assert!(!required(&direct, "APPLE_CERTIFICATE"));
+    assert!(!required(&direct, "APPLE_PASSWORD"));
+    assert!(!required(&direct, "RELEASE_REPOSITORY"));
+    assert!(required(&store, "APPLE_STORE_CERTIFICATE"));
+    assert!(required(&play, "PLAY_APP_SIGNING_SHA256"));
+    assert!(required(&staging, "PLAY_APP_SIGNING_SHA256"));
+    assert!(!required(&apk, "PLAY_APP_SIGNING_SHA256"));
+    let dated = items(&play).iter().find(|item| item.key == "PLAY_UPLOAD_KEYSTORE_PASSWORD").unwrap();
+    assert_eq!(dated.requirement, Requirement::Optional);
+    assert_eq!(dated.issues, [State::Expired]);
+
+    doc.set_readiness_policy(&direct, Policy::default()).unwrap();
+    assert!(!doc.project(&direct).unwrap().readiness.contains_key("mac-direct"));
+    assert!(doc.project(&play).unwrap().readiness.contains_key("android-play"));
+}

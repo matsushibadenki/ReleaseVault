@@ -295,6 +295,16 @@ impl Vault {
         s.revision += 1;
         Ok(result)
     }
+    pub fn change_in_background<T>(&mut self, f: impl FnOnce(&mut Document, &Key) -> R<T>) -> R<T> {
+        self.expire();
+        let last = self.session.as_ref().ok_or("locked")?.last;
+        let result = self.change(f);
+        if let Some(session) = &mut self.session {
+            session.last = last;
+        }
+        self.expire();
+        result
+    }
     pub fn backup(&mut self, p: &str) -> R<Vec<u8>> {
         self.reauth(p)?;
         serde_json::to_vec(&self.envelope()?.ok_or("missing")?.1).map_err(|_| "storage".into())
@@ -326,7 +336,6 @@ impl Vault {
         let Some(s) = self.session.as_ref() else {
             return Ok(false);
         };
-        let last = s.last;
         let now = chrono::Utc::now();
         let due = s
             .doc
@@ -366,7 +375,7 @@ impl Vault {
         let Some((_, scope, k)) = due else {
             return Ok(false);
         };
-        let r = self.change(|d, key| {
+        self.change_in_background(|d, key| {
             if crate::integrations::fetch_remote(d, &scope, &k, key).is_err() {
                 let b = d
                     .entries
@@ -377,12 +386,7 @@ impl Vault {
                 b.remote = "unavailable".into()
             }
             Ok(())
-        });
-        if let Some(s) = &mut self.session {
-            s.last = last
-        }
-        self.expire();
-        r.map(|_| true)
+        }).map(|_| true)
     }
 }
 
@@ -397,5 +401,26 @@ pub mod blob {
         STANDARD
             .decode(String::deserialize(d)?)
             .map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    #[test]
+    fn background_metadata_save_does_not_extend_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(&dir.path().join("vault.sqlite")).unwrap();
+        vault.create("test-only-master-passphrase").unwrap();
+        let last = Instant::now() - Duration::from_secs(60);
+        vault.session.as_mut().unwrap().last = last;
+        vault.change_in_background(|d, _| {
+            d.reminders.enabled = true;
+            Ok(())
+        }).unwrap();
+        assert_eq!(vault.session.as_ref().unwrap().last, last);
+        vault.session.as_mut().unwrap().last = Instant::now() - Duration::from_secs(301);
+        assert_eq!(vault.change_in_background(|_, _| Ok(())).unwrap_err(), "locked");
     }
 }

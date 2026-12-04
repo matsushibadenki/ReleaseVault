@@ -27,6 +27,7 @@ semver="1"
 openssl = { version = "0.10", features = ["vendored"] }
 ureq = {version="2.12",features= ["json"] }
 crypto_box = {version="0.9.1",features= ["seal"] }
+tauri-plugin-notification = "2"
 [profile.dev]
 debug = 0
 
