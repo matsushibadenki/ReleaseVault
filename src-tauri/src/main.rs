@@ -12,6 +12,7 @@ mod model;
 mod publishing;
 mod readiness;
 mod remote_artifact;
+mod rotation;
 mod sharing;
 mod vault;
 mod workflow_pr;
@@ -69,11 +70,11 @@ async fn snapshot(app: tauri::AppHandle, state: State<'_, Shared>) -> R<Value> {
         };
         Ok(json!({"def":definition,"present":entry.is_some(),"display":display,"appIdPrefix":entry.and_then(|e|e.app_id_prefix.as_ref()).map(|p|match p { apple_ids::AppIdPrefix::Team => "team", apple_ids::AppIdPrefix::Custom(_) => "custom" }),"truncated":truncated,
             "appleCheck":entry.and_then(|e|e.apple_check.as_ref()),"expires":entry.map(|x|&x.expires),"owner":local.and_then(|e|e.owner), "dependents":d.dependents(&w.scope,&definition.key),"sources":d.sources(&w.scope,&definition.key),"appPasswordLabel":entry.map(|e| &e.app_password_label),"fingerprint":entry.map(|e|&e.matched_fingerprint), "synced":local.map(|x|&x.synced),
-            "actionsMapping":d.actions_mapping(&w.scope,&definition.key),"binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
+            "rotation":d.rotation_plan(&w.scope,&definition.key),"recoveryGuide":rotation::Guide::for_def(definition),"actionsMapping":d.actions_mapping(&w.scope,&definition.key),"binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
     }).collect::<R<Vec<_>>>()?;
     let today = chrono::Local::now().date_naive();
     Ok(
-        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,today),"readinessOverview":readiness::overview(d,today),"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
+        json!({"locked":false,"passkeyAvailable":Method::Passkey.available(),"passkeyEnabled":passkey_enabled,"deviceAvailable":Method::Mac.available(),"deviceEnabled":device_enabled,"scope":w.scope,"projects":d.projects,"githubApp":d.github_apps.get(&w.scope.project).map(|c|c.view()),"expiryOverview":expiry::overview(d,&w.scope,today),"readinessOverview":readiness::overview(d,today),"rotationSchedule":rotation::schedule(d,&w.scope,today),"appleReport":d.apple_reports.get(&apple_api::Report::address(&w.scope)).map(|report|report.view(d,&w.scope,&s.key)),"workflowPreview":d.workflow_previews.get(&publishing::ReleaseDraft::address(&w.scope)).map(|p|p.view()),"releaseDraft":d.release_drafts.get(&publishing::ReleaseDraft::address(&w.scope)).map(|draft|draft.view(d,&w.scope,&s.key)),"actionReport":d.action_reports.get(&w.scope.project),"rows":rows,"selected":w.selected,"floating":panel(&app),"audit":d.audit.iter().rev().filter(|e|e.project==w.scope.project&&e.env==w.scope.env).take(150).collect::<Vec<_>>()}),
     )
 }
 #[tauri::command]
@@ -194,6 +195,10 @@ struct Input {
     kind: String,
     value: String,
     expires: String,
+    rotation_next: String,
+    rotation_rotated: String,
+    rotation_reviewed: String,
+    rotation_contact: String,
     password: String,
     repo: String,
     actions_name: String,
@@ -379,6 +384,7 @@ async fn perform(
             "key-match",
             "certificate",
             "apple-apply",
+            "rotation",
         ]
         .contains(&op.as_str())
         {
@@ -575,6 +581,24 @@ async fn perform(
                 }))
             })?,
             "actions-mapping-clear" => v.change(|d, _| d.set_actions_mapping(&scope, k, None))?,
+            "rotation" => v.change(|d, _| {
+                d.set_rotation_plan(
+                    &scope,
+                    k,
+                    rotation::Plan {
+                        next: input.rotation_next,
+                        rotated: input.rotation_rotated,
+                        reviewed: input.rotation_reviewed,
+                        contact: input.rotation_contact,
+                    },
+                    chrono::Local::now().date_naive(),
+                )
+            })?,
+            "recovery-docs" | "recovery-portal" => {
+                let def = v.unlocked()?.doc.def(&scope, k)?;
+                let guide = rotation::Guide::for_def(def).ok_or("invalid")?;
+                open::that(guide.url(op == "recovery-portal")).map_err(|_| "file")?;
+            }
             "app-inspect" => v.change(|d, key| {
                 let c = d.github_apps.get(&scope.project).ok_or("app-config")?;
                 c.check_installation(&input.installation_id)?;
