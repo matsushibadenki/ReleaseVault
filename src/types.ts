@@ -27,6 +27,7 @@ export type ScheduledRotation = {
   expires: string | null;
 };
 export type Row = {
+  externalLocation?: [string, string] | null;
   rotation?: RotationPlan | null;
   recoveryGuide?: "play-upload" | "apple-api" | "apple-certificate" | null;
   def: Def;

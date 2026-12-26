@@ -82,6 +82,8 @@ pub struct Event {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Document {
     #[serde(default)]
+    pub external_locations: BTreeMap<String, (String, String)>,
+    #[serde(default)]
     pub reminders: crate::reminders::Settings,
     #[serde(default)]
     pub reminder_receipts: BTreeMap<String, crate::reminders::Receipt>,
@@ -132,6 +134,7 @@ impl Document {
             github_apps: BTreeMap::new(),
             actions_mappings: BTreeMap::new(),
             rotations: BTreeMap::new(),
+            external_locations: BTreeMap::new(),
             reminders: Default::default(),
             reminder_receipts: BTreeMap::new(),
             action_reports: BTreeMap::new(),
@@ -436,4 +439,20 @@ pub fn key_ok(k: &str) -> bool {
         && !k.as_bytes()[0].is_ascii_digit()
         && k.bytes()
             .all(|c| c == b'_' || c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod external_location_tests {
+    use super::*;
+    #[test]
+    fn external_metadata_roundtrip_and_legacy_default() {
+        let mut doc = Document::initial();
+        doc.external_locations.insert("1:Production:APPLE_API_KEY".into(), ("Keychain: release API".into(), "Notarization".into()));
+        let mut value = serde_json::to_value(&doc).unwrap();
+        let restored: Document = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(restored.external_locations, doc.external_locations);
+        value.as_object_mut().unwrap().remove("external_locations");
+        let legacy: Document = serde_json::from_value(value).unwrap();
+        assert!(legacy.external_locations.is_empty());
+    }
 }

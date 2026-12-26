@@ -1,6 +1,7 @@
 //! One authenticated document per SQLite database. Only encrypted envelopes reach disk.
 use crate::device::Method;
 use crate::model::Document;
+use crate::pqc::{self, WrappedKey};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
@@ -17,6 +18,8 @@ use zeroize::Zeroizing;
 
 pub type R<T> = Result<T, String>;
 pub type Key = Zeroizing<[u8; 32]>;
+// Keep enough room to restore a v1 vault at the old limit after its key wrapper grows.
+pub const MAX_VAULT_BYTES: u64 = 128 * 1024 * 1024 + 16 * 1024;
 pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     OsRng.fill_bytes(&mut b);
@@ -53,21 +56,57 @@ pub fn unseal(k: &Key, b: &[u8]) -> R<Zeroizing<Vec<u8>>> {
 pub struct Envelope {
     format: String,
     salt: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     wrapped: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pqc: Option<WrappedKey>,
     #[serde(with = "blob")]
     body: Vec<u8>,
 }
 impl Envelope {
-    fn key(&self, p: &str) -> R<Key> {
-        if self.format != "ReleaseVault/1" {
-            return Err("format".into());
+    fn encode(&self) -> R<Vec<u8>> {
+        let bytes = serde_json::to_vec(self).map_err(|_| "storage")?;
+        if bytes.len() as u64 > MAX_VAULT_BYTES {
+            return Err("size".into());
         }
-        let raw = unseal(&derive(p, &self.salt)?, &self.wrapped)?;
-        Ok(Zeroizing::new(
-            raw.as_slice().try_into().map_err(|_| "damaged")?,
-        ))
+        Ok(bytes)
     }
+
+    fn legacy(&self) -> R<bool> {
+        match self.format.as_str() {
+            "ReleaseVault/1" if self.pqc.is_none() && self.wrapped.len() == 72 => Ok(true),
+            "ReleaseVault/2" if self.pqc.is_some() && self.wrapped.is_empty() => Ok(false),
+            _ => Err("format".into()),
+        }
+    }
+
+    fn key(&self, p: &str) -> R<Key> {
+        let legacy = self.legacy()?;
+        let gate = derive(p, &self.salt)?;
+        if legacy {
+            let raw = unseal(&gate, &self.wrapped)?;
+            Ok(Zeroizing::new(
+                raw.as_slice().try_into().map_err(|_| "damaged")?,
+            ))
+        } else {
+            self.pqc.as_ref().ok_or("format")?.open(&gate, pqc::PASSWORD)
+        }
+    }
+
+    fn protect(p: &str, key: &Key, body: Vec<u8>) -> R<Self> {
+        let salt = random::<16>();
+        let gate = derive(p, &salt)?;
+        Ok(Self {
+            format: "ReleaseVault/2".into(),
+            salt: salt.to_vec(),
+            wrapped: Vec::new(),
+            pqc: Some(WrappedKey::new(&gate, key, pqc::PASSWORD)?),
+            body,
+        })
+    }
+
     fn document(&self, k: &Key) -> R<Document> {
+        self.legacy()?;
         let mut doc: Document =
             serde_json::from_slice(&unseal(k, &self.body)?).map_err(|_| "damaged")?;
         // Older vaults could define these keys themselves. Entries are addressed by key.
@@ -154,18 +193,13 @@ impl Vault {
         if p.chars().count() < 12 {
             return Err("weak".into());
         }
-        let salt = random::<16>();
         let key = Zeroizing::new(random());
         let doc = Document::initial();
-        let env = Envelope {
-            format: "ReleaseVault/1".into(),
-            salt: salt.to_vec(),
-            wrapped: seal(&derive(p, &salt)?, key.as_slice())?,
-            body: seal(
-                &key,
-                &Zeroizing::new(serde_json::to_vec(&doc).map_err(|_| "storage")?),
-            )?,
-        };
+        let body = seal(
+            &key,
+            &Zeroizing::new(serde_json::to_vec(&doc).map_err(|_| "storage")?),
+        )?;
+        let env = Envelope::protect(p, &key, body)?;
         self.insert(&env)?;
         self.session = Some(Session {
             key,
@@ -179,7 +213,7 @@ impl Vault {
         self.db
             .execute(
                 "INSERT INTO vault VALUES (1,1,?1)",
-                [serde_json::to_vec(env).map_err(|_| "storage")?],
+                [env.encode()?],
             )
             .map_err(|_| "exists")?;
         Ok(())
@@ -188,6 +222,21 @@ impl Vault {
         let (revision, e) = self.envelope()?.ok_or("missing")?;
         let key = e.key(p)?;
         let doc = e.document(&key)?;
+        let revision = if e.legacy()? {
+            let upgraded = Envelope::protect(p, &key, e.body)?;
+            let encoded = upgraded.encode()?;
+            let next = revision.checked_add(1).ok_or("storage")?;
+            let changed = self.db.execute(
+                "UPDATE vault SET revision=?1,envelope=?2 WHERE id=1 AND revision=?3",
+                params![next, encoded, revision],
+            ).map_err(|_| "storage")?;
+            if changed != 1 {
+                return Err("conflict".into());
+            }
+            next
+        } else {
+            revision
+        };
         self.session = Some(Session {
             key,
             doc,
@@ -275,10 +324,7 @@ impl Vault {
             &Zeroizing::new(serde_json::to_vec(&d).map_err(|_| "storage")?),
         )?;
         e.body = body;
-        let bytes = serde_json::to_vec(&e).map_err(|_| "storage")?;
-        if bytes.len() > 128 * 1024 * 1024 {
-            return Err("size".into());
-        }
+        let bytes = e.encode()?;
         let n = tx
             .execute(
                 "UPDATE vault SET revision=revision+1,envelope=? WHERE id=1 AND revision=?",
@@ -306,12 +352,22 @@ impl Vault {
         result
     }
     pub fn backup(&mut self, p: &str) -> R<Vec<u8>> {
-        self.reauth(p)?;
-        serde_json::to_vec(&self.envelope()?.ok_or("missing")?.1).map_err(|_| "storage".into())
+        self.unlocked()?;
+        let (_, envelope) = self.envelope()?.ok_or("missing")?;
+        let key = envelope.key(p)?;
+        let portable = if envelope.legacy()? {
+            Envelope::protect(p, &key, envelope.body)?
+        } else {
+            envelope
+        };
+        portable.encode()
     }
     pub fn restore(&mut self, b: &[u8], p: &str) -> R<()> {
         if self.exists()? {
             return Err("exists".into());
+        }
+        if b.len() as u64 > MAX_VAULT_BYTES {
+            return Err("size".into());
         }
         let e: Envelope = serde_json::from_slice(b).map_err(|_| "format")?;
         let key = e.key(p)?;
@@ -319,7 +375,12 @@ impl Vault {
         if doc.projects.is_empty() {
             return Err("format".into());
         }
-        self.insert(&e)?;
+        let envelope = if e.legacy()? {
+            Envelope::protect(p, &key, e.body)?
+        } else {
+            e
+        };
+        self.insert(&envelope)?;
         self.session = Some(Session {
             key,
             doc,
@@ -422,5 +483,75 @@ mod background_tests {
         assert_eq!(vault.session.as_ref().unwrap().last, last);
         vault.session.as_mut().unwrap().last = Instant::now() - Duration::from_secs(301);
         assert_eq!(vault.change_in_background(|_, _| Ok(())).unwrap_err(), "locked");
+    }
+}
+
+#[cfg(test)]
+mod pqc_migration_tests {
+    use super::*;
+    use crate::{integrations, model::Scope};
+
+    const PASSWORD: &str = "fixture-vault-master-password";
+
+    #[test]
+    fn legacy_vault_and_backup_migrate_only_after_successful_authentication() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        let mut vault = Vault::open(&path).unwrap();
+        let key = Zeroizing::new(random());
+        let salt = random::<16>();
+        let scope = Scope::default();
+        let field = "APPLE_PASSWORD";
+        let value = b"test-only-signing-password";
+        let mut doc = Document::initial();
+        doc.save(&scope, field, value, "", &key).unwrap();
+        let legacy = Envelope {
+            format: "ReleaseVault/1".into(),
+            salt: salt.to_vec(),
+            wrapped: seal(&derive(PASSWORD, &salt).unwrap(), key.as_slice()).unwrap(),
+            pqc: None,
+            body: seal(&key, &serde_json::to_vec(&doc).unwrap()).unwrap(),
+        };
+        let legacy_bytes = legacy.encode().unwrap();
+        vault.insert(&legacy).unwrap();
+
+        assert!(vault.unlock("incorrect password").is_err());
+        let (revision, saved) = vault.envelope().unwrap().unwrap();
+        assert_eq!(revision, 1);
+        assert!(saved.legacy().unwrap());
+        assert!(vault.session.is_none());
+
+        vault.unlock(PASSWORD).unwrap();
+        let (revision, saved) = vault.envelope().unwrap().unwrap();
+        assert_eq!(revision, 2);
+        assert_eq!(saved.format, "ReleaseVault/2");
+        assert!(saved.wrapped.is_empty());
+        let session = vault.unlocked().unwrap();
+        assert_eq!(*session.key, *key);
+        assert_eq!(integrations::value(&session.doc, &scope, field, &session.key).unwrap().as_slice(), value);
+        let v2_backup = vault.backup(PASSWORD).unwrap();
+
+        for (name, bytes) in [("old-backup", legacy_bytes), ("new-backup", v2_backup)] {
+            let mut restored = Vault::open(&dir.path().join(name)).unwrap();
+            restored.restore(&bytes, PASSWORD).unwrap();
+            assert_eq!(restored.envelope().unwrap().unwrap().1.format, "ReleaseVault/2");
+            assert!(!restored.method_enabled(Method::Mac).unwrap());
+            restored.session = None;
+            restored.unlock(PASSWORD).unwrap();
+            let session = restored.unlocked().unwrap();
+            assert_eq!(integrations::value(&session.doc, &scope, field, &session.key).unwrap().as_slice(), value);
+        }
+    }
+
+    #[test]
+    fn hybrid_vault_cannot_fall_back_after_format_tampering() {
+        let mut envelope = Envelope::protect(
+            PASSWORD, &Zeroizing::new(random()), Vec::new(),
+        ).unwrap();
+        envelope.format = "ReleaseVault/1".into();
+        assert_eq!(envelope.key(PASSWORD).unwrap_err(), "format");
+        envelope.format = "ReleaseVault/2".into();
+        envelope.pqc = None;
+        assert_eq!(envelope.key(PASSWORD).unwrap_err(), "format");
     }
 }

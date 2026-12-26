@@ -83,6 +83,12 @@ export function Inspector(p: WorkProps & { row: Row; back?: () => void }) {
         )}
       </div>
       <section>
+        <button disabled={linked} onClick={() => show("external-location")}>
+          <Link2 size={14} /> {t("外部保管先", "External location", "外部存储位置")}
+        </button>
+        {r.externalLocation && <small>{r.externalLocation.join(" · ")}</small>}
+      </section>
+      <section>
         <h3>
           {t("値", "Value", "值")}
           <span

@@ -72,7 +72,7 @@ export function Dialog({
     );
   const readOnlyRotation = m === "rotation" && !!row?.owner;
   const secret = row?.def.kind === "secret",
-    affected = ["save", "choose-import", "certificate", "key-match", "rotation"].includes(m)
+    affected = ["save", "choose-import", "certificate", "key-match", "rotation", "external-location"].includes(m)
       ? (row?.dependents ?? [])
       : [],
     needsPass =
@@ -181,6 +181,7 @@ export function Dialog({
   const titles: Record<string, string> = {
     "readiness-settings": t("配布チェック設定", "Release checklist settings", "发布检查清单设置"),
     "reminder-settings": t("期限と更新予定の通知", "Expiry and rotation reminders", "到期和轮换提醒"),
+    "external-location": t("外部保管先", "External location", "外部存储位置"),
     rotation: t("更新計画と復旧", "Rotation and recovery", "轮换和恢复"),
     "actions-mapping": t("Actionsの対応先を編集", "Edit Actions mapping", "编辑 Actions 映射"),
     "actions-mappings": t("Actionsの対応表", "Actions mappings", "Actions 映射表"),
@@ -838,6 +839,14 @@ export function Dialog({
             </button>
           </>
         )}
+        {m === "external-location" && row && <>
+          <label>{t("保管先（秘密値は入力しない）", "Location (no secret values)", "存储位置（请勿输入机密值）")}
+            <input name="external_location" maxLength={500} defaultValue={row.externalLocation?.[0] ?? ""} placeholder="Keychain / 1Password / vault item name" />
+          </label>
+          <label>{t("用途", "Purpose", "用途")}
+            <input name="external_purpose" maxLength={500} defaultValue={row.externalLocation?.[1] ?? ""} />
+          </label>
+        </>}
         {m === "rotation" && row && (
           <RotationPlanFields {...{ row, snap, t, busy, action }} />
         )}
@@ -1132,7 +1141,7 @@ export function Dialog({
                         ? t("接続を解除", "Disconnect", "断开连接")
                         : m === "github"
                           ? t("確認して送信", "Confirm and send", "确认发送")
-                          : m === "save" || m === "actions-mapping" || m === "rotation" || m === "reminder-settings" || m === "readiness-settings"
+                          : m === "external-location" || m === "save" || m === "actions-mapping" || m === "rotation" || m === "reminder-settings" || m === "readiness-settings"
                             ? t("保存", "Save", "保存")
                             : titles[m]}
               </button>

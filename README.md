@@ -14,7 +14,7 @@ Both screenshots use demo data.
 
 On first launch, create a master password of at least 12 characters. A local macOS build is not signed with Developer ID or notarized for distribution.
 
-The minimum macOS version is 10.15. Mac authentication requires a Mac with Secure Enclave. Building on macOS requires the Xcode Swift compiler. The OpenSSL build used for certificate processing also requires Perl and a C toolchain.
+The minimum macOS version is 10.15. Mac authentication requires a Mac with Secure Enclave. Building on macOS requires the Xcode Swift compiler. The OpenSSL build used for certificate processing also requires Perl and a C toolchain. AWS-LC, used by PQC Kit, may require CMake on some build targets.
 
 For development, use Node.js 22.12 or later, npm, stable Rust, and the prerequisites for your platform. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
@@ -86,6 +86,16 @@ Select a stored private key and choose **Match certificate to private key**. Ent
 Select an empty item in the receiving project and environment, then choose **Link an existing credential** and reauthenticate. Candidates must have the same key and credential type in that environment. Updater keys and configuration remain per application.
 
 Edit shared values in the source project. Review the affected projects and reauthenticate to apply changes to linked entries. After replacing a value, review and resend it to its GitHub destinations as appropriate. To stop sharing, choose **Unlink credential** in the receiving project.
+
+### Hybrid post-quantum vault protection
+
+New vaults and backups use the `ReleaseVault/2` format. The master password derives a key with Argon2id to protect the local PQC key material. PQC Kit's X-Wing envelope (ML-KEM-768 and X25519) wraps the random vault data key. The existing XChaCha20-Poly1305 layer encrypts the document and its values. Opening the new key wrapper also completes a local, single-use challenge signed and verified with both Ed25519 and ML-DSA-65. The password remains the factor for password unlock. [ML-KEM standard](https://csrc.nist.gov/pubs/fips/203/final) · [ML-DSA standard](https://csrc.nist.gov/pubs/fips/204/final) · [X-Wing construction](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/04/)
+
+Existing vaults migrate after a successful master-password unlock. ReleaseVault can also restore version 1 backups into the new format. A migration keeps the data key, so retained copies of older backups remain accessible using their original protection. Releases that support only version 1 cannot open a version 2 vault or backup.
+
+New Mac authentication and passkey enrollments use the OS-authenticated key to open the PQC wrapper. Existing device enrollments continue to work. Re-enroll an existing method in **Settings → General** to switch it to the new wrapper. Device enrollments stay local to the device and are excluded from backups.
+
+The integration uses the Rust implementation supplied with PQC Kit. It runs inside ReleaseVault without a login server. The combined implementation has not been independently audited. [Vendored PQC Kit and license](src-tauri/vendor/pqc-kit/README.md)
 
 ### Unlock with Mac authentication
 
@@ -194,7 +204,7 @@ open -n "/path/to/ReleaseVault.app" --args --vault-dir "/absolute/path/to/new-va
 
 ## Storage and verification
 
-The main window, detached inspector, and settings run in independent Tauri `WebviewWindow` instances. Rust owns the document, selection state, and keys and sends the data needed for display. The vault stores encrypted, revisioned changes in a SQLite record. It wraps a random 256-bit key using a key derived with Argon2id (64 MiB, three passes), and encrypts the document and individual values with XChaCha20-Poly1305. Portable backups are independent of the device keychain. The in-memory session is cleared after five minutes of inactivity. ReleaseVault needs no dedicated server.
+The main window, detached inspector, and settings run in independent Tauri `WebviewWindow` instances. Rust owns the document, selection state, and keys and sends the data needed for display. The vault stores encrypted, revisioned changes in a SQLite record. The vault uses a random 256-bit data key to encrypt the document and individual values with XChaCha20-Poly1305. In version 2, X-Wing protects the data key and Argon2id (64 MiB, three passes) derives the key that protects the password unlock material. Portable backups are independent of the device keychain. The in-memory session is cleared after five minutes of inactivity. ReleaseVault needs no dedicated server.
 
 ```sh
 npm ci
@@ -208,7 +218,7 @@ Tests cover signing and tamper detection with Tauri CLI, manifest versions and t
 
 ### Next
 
-- 🟠 [Next] **Record external secret locations.** Track where a credential is stored in an OS credential store or external vault, and what it is used for, without copying the secret into ReleaseVault.
+- 🟠 [Next] Verify external location editing, clearing, and shared-source display in the desktop app; then add platform-specific signing metadata.
 
 ### Platform-specific additions
 
@@ -228,6 +238,9 @@ Tests cover signing and tamper detection with Tauri CLI, manifest versions and t
 
 ### Implemented
 
+- 🟢 [Done] External credential location and purpose metadata, with three-language editing, clearing, shared-source display, length validation, and encrypted document persistence. No external secret is fetched.
+
+- 🟢 [Done] PQC Kit integration for local vault unlock and hybrid data-key wrapping, with automatic migration from version 1.
 - 🟢 [Done] Three UI languages, 14 distribution targets, custom entries, expiry tracking, audit history, detachable details, encrypted vault and backups, lock, and CSV.
 - 🟢 [Done] GitHub CLI registration and metadata monitoring for Secrets and Variables, updater key generation, configuration and signature verification, single-platform update manifests, and workflow export.
 - 🟢 [Done] Certificate/private key matching and fingerprints, cross-project references, impact review before shared changes, and Mac authentication unlock on compatible hardware.
@@ -248,6 +261,9 @@ Tests cover signing and tamper detection with Tauri CLI, manifest versions and t
 
 ### Pending real-world verification
 
+- ⭕️ [Pending] External location Rust compile/tests (blocked by disk exhaustion during dependency compilation) and desktop interaction checks. Frontend production build passed.
+
+- ⭕️ [Pending] Hybrid device unlock on a Secure Enclave Mac and with a signed passkey build, and independent review of the PQC integration.
 - ⭕️ [Pending] OS notification delivery and permission settings on macOS, Windows, and Linux.
 - ⭕️ [Pending] Apple expiry lookup with a real team API key, draft PR creation with real repository permissions, and artifact verification against a published release URL. The mock and local HTTPS paths have been tested.
 - ⭕️ [Pending] Signed passkey build, Associated Domains, real passkey and Mac authentication, GitHub App read access to real Actions runs, Actions builds, store submissions, Windows/Linux device testing, and macOS distribution signing and notarization.

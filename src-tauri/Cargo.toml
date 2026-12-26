@@ -6,6 +6,7 @@ edition = "2021"
 serde_json = "1"
 tauri-build = { version = "2", features = [] }
 [dependencies]
+pqc-kit = { path = "vendor/pqc-kit" }
 tauri = { version = "2", features = [] }
 serde = {version = "1", features= ["derive"] }
 serde_json = "1"

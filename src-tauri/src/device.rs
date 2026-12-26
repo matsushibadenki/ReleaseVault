@@ -1,5 +1,20 @@
 //! Mac authentication uses a device-bound enclave key. Passkey unlock uses the OS credential provider’s PRF.
-use crate::vault::{Key, R};
+use crate::{
+    pqc::WrappedKey,
+    vault::{self, Key, R},
+};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+const PQC_RECORD: &[u8] = b"RVDEVICE/2\0";
+
+#[derive(Serialize, Deserialize)]
+struct HybridRecord {
+    #[serde(with = "vault::blob")]
+    platform: Vec<u8>,
+    key: WrappedKey,
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     extern "C" {
@@ -44,7 +59,45 @@ impl Method {
             false
         }
     }
-    pub fn enroll(self, key: &Key) -> R<Vec<u8>> {
+    fn audience(self) -> &'static str {
+        match self {
+            Self::Mac => "dev.releasevault.mac",
+            Self::Passkey => "dev.releasevault.passkey",
+        }
+    }
+
+    pub fn enroll_pqc(self, key: &Key) -> R<Vec<u8>> {
+        let gate = Zeroizing::new(vault::random());
+        let wrapped = WrappedKey::new(&gate, key, self.audience())?;
+        let platform = self.enroll(&gate)?;
+        let mut record = PQC_RECORD.to_vec();
+        serde_json::to_writer(
+            &mut record,
+            &HybridRecord {
+                platform,
+                key: wrapped,
+            },
+        )
+        .map_err(|_| self.error())?;
+        Ok(record)
+    }
+
+    pub fn open_record(self, record: &[u8]) -> R<Key> {
+        let Some(data) = record.strip_prefix(PQC_RECORD) else {
+            return self.open(record);
+        };
+        if data.len() > 32 * 1024 {
+            return Err(self.error().into());
+        }
+        let parsed: HybridRecord = serde_json::from_slice(data).map_err(|_| self.error())?;
+        let gate = self.open(&parsed.platform)?;
+        parsed
+            .key
+            .open(&gate, self.audience())
+            .map_err(|_| self.error().into())
+    }
+
+    fn enroll(self, key: &Key) -> R<Vec<u8>> {
         #[cfg(target_os = "macos")]
         {
             let mut record = vec![0u8; 8192];
@@ -63,7 +116,7 @@ impl Method {
         let _ = key;
         Err(self.error().into())
     }
-    pub fn open(self, record: &[u8]) -> R<Key> {
+    fn open(self, record: &[u8]) -> R<Key> {
         #[cfg(target_os = "macos")]
         if !record.is_empty() && record.len() <= 8192 {
             let mut key = zeroize::Zeroizing::new([0; 32]);

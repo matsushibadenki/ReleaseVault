@@ -10,6 +10,7 @@ mod github_app;
 mod integrations;
 mod model;
 mod publishing;
+mod pqc;
 mod readiness;
 mod remote_artifact;
 mod reminders;
@@ -72,7 +73,7 @@ async fn snapshot(app: tauri::AppHandle, state: State<'_, Shared>) -> R<Value> {
         };
         Ok(json!({"def":definition,"present":entry.is_some(),"display":display,"appIdPrefix":entry.and_then(|e|e.app_id_prefix.as_ref()).map(|p|match p { apple_ids::AppIdPrefix::Team => "team", apple_ids::AppIdPrefix::Custom(_) => "custom" }),"truncated":truncated,
             "appleCheck":entry.and_then(|e|e.apple_check.as_ref()),"expires":entry.map(|x|&x.expires),"owner":local.and_then(|e|e.owner), "dependents":d.dependents(&w.scope,&definition.key),"sources":d.sources(&w.scope,&definition.key),"appPasswordLabel":entry.map(|e| &e.app_password_label),"fingerprint":entry.map(|e|&e.matched_fingerprint), "synced":local.map(|x|&x.synced),
-            "rotation":d.rotation_plan(&w.scope,&definition.key),"recoveryGuide":rotation::Guide::for_def(definition),"actionsMapping":d.actions_mapping(&w.scope,&definition.key),"binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
+            "externalLocation":d.external_locations.get(&model::Document::address(&Scope { project: local.and_then(|e|e.owner).unwrap_or(w.scope.project), ..w.scope.clone() },&definition.key)),"rotation":d.rotation_plan(&w.scope,&definition.key),"recoveryGuide":rotation::Guide::for_def(definition),"actionsMapping":d.actions_mapping(&w.scope,&definition.key),"binding":local.and_then(|x|x.binding.as_ref()),"evidence":entry.map(|x|&x.evidence)}))
     }).collect::<R<Vec<_>>>()?;
     let today = chrono::Local::now().date_naive();
     Ok(
@@ -93,7 +94,7 @@ async fn authenticate(
 ) -> R<()> {
     let p = Zeroizing::new(password);
     let bytes = if mode == "restore" {
-        Some(read(&pick(&["rvbackup"])?, 128 * 1024 * 1024)?)
+        Some(read(&pick(&["rvbackup"])?, vault::MAX_VAULT_BYTES)?)
     } else {
         None
     };
@@ -116,7 +117,7 @@ async fn authenticate(
             .method_record(method)?;
         Some(
             tauri::async_runtime::spawn_blocking(move || {
-                let key = method.open(&record)?;
+                let key = method.open_record(&record)?;
                 Ok::<_, String>((record, key))
             })
             .await
@@ -197,6 +198,8 @@ struct Input {
     kind: String,
     value: String,
     expires: String,
+    external_location: String,
+    external_purpose: String,
     rotation_next: String,
     rotation_rotated: String,
     rotation_reviewed: String,
@@ -397,6 +400,7 @@ async fn perform(
             "certificate",
             "apple-apply",
             "rotation",
+            "external-location",
         ]
         .contains(&op.as_str())
         {
@@ -626,6 +630,24 @@ async fn perform(
                     .show()
                     .map_err(|_| "reminder-notification")?;
             }
+            "external-location" => v.change(|d, _| {
+                d.def(&scope, k)?;
+                d.require_owner(&scope, k)?;
+                let location = input.external_location.trim().to_owned();
+                let purpose = input.external_purpose.trim().to_owned();
+                if [&location, &purpose].iter().any(|s| s.chars().count() > 500 || s.chars().any(char::is_control)) {
+                    return Err("invalid".into());
+                }
+                let address = model::Document::address(&scope, k);
+                if location.is_empty() && purpose.is_empty() {
+                    d.external_locations.remove(&address);
+                } else {
+                    if location.is_empty() { return Err("invalid".into()); }
+                    d.external_locations.insert(address, (location, purpose));
+                }
+                d.event(&scope, k, "external-location");
+                Ok(())
+            })?,
             "rotation" => v.change(|d, _| {
                 d.set_rotation_plan(
                     &scope,
@@ -1057,8 +1079,8 @@ async fn configure_device(
         (w.auth_epoch, w.vault.unlocked()?.key.clone())
     };
     let record = tauri::async_runtime::spawn_blocking(move || {
-        let record = method.enroll(&key)?;
-        if method == Method::Mac && *method.open(&record)? != *key {
+        let record = method.enroll_pqc(&key)?;
+        if method == Method::Mac && *method.open_record(&record)? != *key {
             return Err("device".to_owned());
         }
         Ok(record)
